@@ -16,3 +16,6 @@ Status: work in progress.
 `game/` is a local launch folder: hard links to the Steam files, a junction to
 `Pentiment_Data`, and BepInEx. It is not tracked, and neither are `data/`,
 `models/` and `voices/`.
+
+**Careful:** never run `git clean -x` or a recursive delete on `game/`. It
+contains a junction into the Steam install.

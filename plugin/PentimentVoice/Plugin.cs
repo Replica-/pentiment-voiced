@@ -28,12 +28,13 @@ public class Plugin : BasePlugin
         Volume = Config.Bind("Audio", "Volume", 1.0f, "Voice volume, 0 to 1");
         VoicePlayer = Config.Bind("Audio", "VoicePlayerLines", true, "Also speak the replies you choose");
         LogNodes = Config.Bind("Debug", "LogNodes", false, "Log every dialogue node and its expected file");
-        var dir = Config.Bind("Audio", "VoiceFolder", @"..\voices\lines",
+        var dir = Config.Bind("Audio", "VoiceFolder", "../voices/lines",
             "Folder with <conversation>/<node>.ogg, relative to the launch folder").Value;
         VoiceDir = Path.GetFullPath(Path.Combine(Paths.GameRootPath, dir));
 
         AddComponent<VoicePlayer>();
         new Harmony("local.pentiment.voice").PatchAll(typeof(Hooks));
+        if (SelfTest.Active) new Harmony("local.pentiment.voice.test").PatchAll(typeof(NoSaves));
         Log.LogInfo($"Voices: {VoiceDir} (exists: {Directory.Exists(VoiceDir)})");
     }
 }
@@ -142,6 +143,18 @@ public class VoicePlayer : MonoBehaviour
     }
 }
 
+/// <summary>Applied only during a self-test, so it can never write to the user's saves.</summary>
+internal static class NoSaves
+{
+    [HarmonyPrefix]
+    [HarmonyPatch(typeof(GameState), nameof(GameState.SaveGame))]
+    private static bool SkipSave()
+    {
+        Plugin.Logger.LogInfo("selftest: save blocked");
+        return false;
+    }
+}
+
 /// <summary>Set PENTIMENT_VOICE_TEST=conversationGuid:node to start a conversation unattended.</summary>
 internal static class SelfTest
 {
@@ -149,6 +162,7 @@ internal static class SelfTest
     private static bool _done;
     private static float _next = 10f;
     private static string _scene;
+    internal static bool Active => !string.IsNullOrEmpty(Spec);
 
     internal static void Tick()
     {
@@ -161,7 +175,7 @@ internal static class SelfTest
             var displays = UnityEngine.Object.FindObjectOfType<ConversationDisplayManager>();
             var state = $"{scene} manager={mgr != null} displays={displays != null}";
             if (state != _scene) Plugin.Logger.LogInfo($"selftest: t={Time.realtimeSinceStartup:0} scene={_scene = state}");
-            if (mgr == null || displays == null) return;
+            if (mgr == null || displays == null || !scene.Contains("MainMenu")) return;
             _done = true;
             var parts = Spec.Split(':');
             var player = mgr.StartConversation(new Il2CppSystem.Guid(parts[0]), int.Parse(parts[1]), mgr.gameObject);
