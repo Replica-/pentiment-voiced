@@ -2,6 +2,7 @@
 # decompiled output, models and generated audio must never be committed.
 /*
 !/.gitignore
+!/.gitattributes
 !/README.md
 !/tools/
 !/plugin/
@@ -11,3 +12,9 @@
 __pycache__/
 bin/
 obj/
+!/setup.ps1
+!/setup.cmd
+!/scenes.txt
+!/requirements.txt
+!/THIRD-PARTY.txt
+!/cast/

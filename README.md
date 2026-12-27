@@ -6,110 +6,83 @@ game's own files.
 **Status: work in progress.** Two act 1 conversations have been voiced so far:
 the dream that opens a new game, and Prior Ferenc's. Everyone else is silent.
 
-**This repository contains no game files, dialogue, voice clips or models.** You
-need your own copy of the game, and you make the voices on your own computer.
+**No game files, dialogue or finished lines are included.** You need your own
+copy of the game. The setup reads the dialogue from it and makes the voices on
+your own graphics card. What is included is a short recording of each
+character's voice (in `cast/`, made with AI from invented descriptions and
+invented sentences), so everyone gets the same cast.
 
 ## Requirements
-
-### To play with voices
 
 | What | Tested with |
 |---|---|
 | Windows, 64-bit | Windows 11 |
-| Pentiment on Steam, installed, with Steam running | Unity 2021.3.45f2 build |
-| [BepInEx 6](https://builds.bepinex.dev/projects/bepinex_be), Unity **IL2CPP** win-x64 | 6.0.0-be.794 |
-| [.NET SDK](https://dotnet.microsoft.com/download), to build the plugin | 10.0.404 (the plugin targets .NET 6) |
-| Voice clips in `voices/lines/` | made with the tools below |
+| Pentiment on Steam, installed | Unity 2021.3.45f2 build |
+| NVIDIA RTX card with at least 8 GB, mostly free while voices are made | RTX 3080 10 GB |
+| NVIDIA driver 580 or newer | 610.88 |
+| About 20 GB of free disk space, best on the same drive as the game | |
+| Internet connection, for about 8 GB of downloads | |
 
-No special graphics card is needed just to play.
+The setup downloads the rest by itself: BepInEx, Python, PyTorch and the
+Qwen3-TTS voice model. Everything stays inside this folder.
 
-### To make voices
-
-| What | Tested with |
-|---|---|
-| NVIDIA graphics card, about 6 GB or more **free** | RTX 3080 10 GB (used up to 8.9 GB) |
-| About 9 GB of disk space for the models, plus the Python packages | |
-| Python | 3.12.10 |
-| PyTorch with CUDA | 2.11.0+cu130 |
-| `qwen-tts`, `transformers`, `accelerate` | 0.1.1, 4.57.3, 1.12.0 |
-| `librosa`, `soundfile`, `scipy`, `numpy` | 1.0.1, 0.14.0, 1.18.1, 2.5.5 |
-| Git Bash, for the `.sh` scripts | |
-
-Models, from Hugging Face:
-
-| Model | Folder | Used for |
-|---|---|---|
-| `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `models/voicedesign` | inventing a voice from a description |
-| `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `models/base` | speaking the lines in that voice |
-| `openai/whisper-base.en` | `models/whisper-base.en` | checking clips against the script |
-
-Optional: FFmpeg 8 or newer and `pillow` for recordings and comparison videos,
-`lz4` for `find_in_scenes.py`, `ilspycmd` for `api.py`, and Kokoro for
-`placeholder.py` (its model path is set inside that script).
+The graphics card is only needed to make the voices, not to play with them.
 
 ## Setup
 
-Run these in PowerShell from the repository folder. Change the Steam path if yours differs.
+1. Download the release zip and unpack it anywhere outside the game folder.
+2. Run `setup.cmd`, check what it found, and answer `y`.
+3. Start Steam, then run `play.cmd`. The first start takes a few minutes.
 
-1. **Make the launch folder.** `game/` borrows the Steam files through links, so
-   the install itself is never modified. Hard links need both folders on the same
-   drive; on different drives, copy those files instead.
+If the setup is interrupted, run it again and it carries on where it stopped. If
+it can't find the game, tell it where to look:
 
-   ```powershell
-   $steam = "D:\SteamLibrary\steamapps\common\Pentiment"
-   New-Item -ItemType Directory game
-   Get-ChildItem $steam -File | ForEach-Object { New-Item -ItemType HardLink -Path "game\$($_.Name)" -Target $_.FullName }
-   New-Item -ItemType Junction -Path game\Pentiment_Data -Target "$steam\Pentiment_Data"
-   Set-Content game\steam_appid.txt 1205520 -NoNewline
-   ```
+```powershell
+.\setup.cmd -GamePath "X:\path\to\Pentiment"
+```
 
-2. **Add BepInEx.** Extract the IL2CPP win-x64 zip into `game/`, then run
-   `play.cmd` once with Steam running and close the game at the main menu. The
-   first start is slow, because BepInEx generates files the plugin is built against.
+`scenes.txt` lists the conversations that get voiced. A conversation only works
+if everyone in it has a voice in `cast/`.
 
-3. **Build the plugin.** This also installs it into `game/`.
+To remove it, delete `game\Pentiment_Data` **first** (it is a link to the Steam
+files), then the rest of the folder.
 
-   ```powershell
-   dotnet build plugin\PentimentVoice -c Release
-   ```
+## For developers
 
-4. **Install the voice tools.**
+A source checkout has no ready-made plugin, so it needs the
+[.NET SDK](https://dotnet.microsoft.com/download) (tested with 10.0.404):
 
-   ```powershell
-   py -3.12 -m venv .venv
-   .venv\Scripts\python -m pip install torch==2.11.0 torchaudio==2.11.0 --index-url https://download.pytorch.org/whl/cu130
-   .venv\Scripts\python -m pip install qwen-tts==0.1.1 librosa soundfile scipy
-   .venv\Scripts\hf download Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local-dir models/voicedesign
-   .venv\Scripts\hf download Qwen/Qwen3-TTS-12Hz-1.7B-Base --local-dir models/base
-   .venv\Scripts\hf download openai/whisper-base.en --local-dir models/whisper-base.en
-   ```
+```powershell
+.\setup.cmd -NoVoices
+.\play.cmd
+dotnet build plugin\PentimentVoice -c Release
+.\setup.cmd
+```
 
-5. **Read the dialogue out of your copy of the game.**
+Close the game at its main menu before building: that first start generates the
+files the plugin is built against. The build installs the plugin into `game/`.
 
-   ```powershell
-   New-Item -ItemType Directory -Force data
-   .venv\Scripts\python tools\extract.py "$steam\Pentiment_Data\StreamingAssets" data
-   ```
+Making new voices, or checking clips, needs two more models:
 
-These steps were written down from a working setup. They have not yet been
-repeated from scratch on a clean computer.
+```powershell
+.venv\Scripts\hf download Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign --local-dir models/voicedesign
+.venv\Scripts\hf download openai/whisper-base.en --local-dir models/whisper-base.en
+```
 
-## Making voices
-
-Each character needs a reference recording, `voices/cast/<name>.wav`, and its
-transcript in `voices/cast/<name>.txt`. `tools/cast.py` makes them for the
-opening dream's characters, except Andreas; add others to its `CAST` list.
-Andreas and Ferenc came from `tools/voice_test.py design` (`young_artist_ref.wav`
-and `ferenc_ref.wav` in `voices/test/`), copied to `voices/cast/` by hand.
+Add a character to `CAST` in `tools/cast.py` and run it, then voice and check a
+conversation:
 
 ```powershell
 .venv\Scripts\python tools\cast.py
-.venv\Scripts\python tools\generate.py conversations/act1/act1_intro_memorypalace
-.venv\Scripts\python tools\verify.py conversations/act1/act1_intro_memorypalace
+.venv\Scripts\python tools\generate.py conversations/act1/act1_ferenc
+.venv\Scripts\python tools\verify.py conversations/act1/act1_ferenc
 ```
 
-`generate.py` skips clips that already exist, so it can be stopped and restarted.
-New voices are random, so yours will not sound exactly like the originals.
+New voices land in `voices/cast/`; copy the good ones to `cast/` to share them.
+`bash tools/make_release.sh <version>` builds the release zip in `dist/`.
+
+The `.sh` scripts need Git Bash. Some tools also need FFmpeg 8 or newer,
+`pillow`, `lz4`, `ilspycmd` or Kokoro.
 
 ## Playing
 
@@ -143,7 +116,10 @@ contains a junction into the Steam install.
 ## What's in here
 
 - `plugin/PentimentVoice`: BepInEx plugin that plays `voices/lines/<conversation>/<node>.ogg`
+- `setup.cmd`, `setup.ps1`: set everything up and make the voices
 - `play.cmd`: starts the voiced game
+- `cast/`: the characters' voices, laughs and moods
+- `scenes.txt`: conversations the setup voices
 - `tools/extract.py`: reads dialogue, speakers and emotions from the install into `data/`
 - `tools/cast.py`, `tools/laughs.py`: make a character's reference voice and real laughs
 - `tools/generate.py`, `tools/verify.py`: voice a conversation, and check the clips against the script
@@ -152,6 +128,7 @@ contains a junction into the Steam install.
 - `tools/when_free.sh`: waits until the GPU has room, then runs a command
 - `tools/demo.sh`, `tools/mux_demo.py`: walk a conversation unattended and record it with its voices
 - `tools/headless_test.sh`: muted, windowless playback check
+- `tools/make_release.sh`: builds the release zip
 - `tools/api.py`, `tools/probe.py`, `tools/find_in_scenes.py`: look things up in the game
 - `tools/placeholder.py`: makes a quick CPU-only clip with Kokoro
 

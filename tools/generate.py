@@ -120,6 +120,7 @@ def main():
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--nodes", help="only these node numbers, comma separated")
     ap.add_argument("--cpu", action="store_true", help="slow, but leaves the GPU alone")
+    ap.add_argument("--tries", type=int, default=4, help="tries per identity for whispered lines")
     ap.add_argument("--out", help="write clips to this folder instead of the game's voices")
     a = ap.parse_args()
     only = {int(n) for n in a.nodes.split(",")} if a.nodes else None
@@ -147,12 +148,13 @@ def main():
     else:
         free, total = torch.cuda.mem_get_info()
         if free < MIN_FREE_GB * 1e9:
-            raise SystemExit(f"GPU busy: only {free / 1e9:.1f} GB free")
+            raise SystemExit(f"GPU busy: only {free / 1e9:.1f} GB of graphics memory is free and {MIN_FREE_GB} GB is "
+                             "needed. Close games and other programs that use the graphics card, then try again.")
         # Fail with an out-of-memory error rather than spill into slow system RAM.
         torch.cuda.set_per_process_memory_fraction((free - 0.6e9) / total)
     from qwen_tts import Qwen3TTSModel
     model = Qwen3TTSModel.from_pretrained(str(ROOT / "models/base"), device_map="cpu" if a.cpu else "cuda:0",
-                                          dtype=torch.bfloat16, attn_implementation="sdpa")
+                                          dtype=torch.float32 if a.cpu else torch.bfloat16, attn_implementation="sdpa")
     out.mkdir(parents=True, exist_ok=True)
     start, audio, done = time.time(), 0.0, 0
     for name, rows in todo.items():
@@ -172,7 +174,7 @@ def main():
                     ref_audio=str(take), ref_text=take.with_suffix(".txt").read_text(encoding="utf-8").strip())[0]
                 prompt = [replace(item, ref_spk_embedding=normal[0].ref_spk_embedding)]
             if take and take.stem == "whisper":
-                done += murmur(model, out, name, group, normal[0], item)
+                done += murmur(model, out, name, group, normal[0], item, a.tries)
                 continue
             if take and take.stem == "angry":
                 calm = pitch(*sf.read(f"{cast}.wav", dtype="float32"))
@@ -180,6 +182,21 @@ def main():
                 continue
             done, audio = voice(model, a, out, name, group, prompt, bank, start, done, audio)
     print(f"finished: {done} clips")
+
+
+def speak(model, texts, prompts, limit):
+    """Generate all texts at once, or in halves when the graphics card is too small for that."""
+    try:
+        return model.generate_voice_clone(text=texts, language=["English"] * len(texts), voice_clone_prompt=prompts,
+                                          max_new_tokens=limit)
+    except torch.cuda.OutOfMemoryError:
+        if len(texts) == 1:
+            raise
+    torch.cuda.empty_cache()  # outside the except block, or the failed try keeps its memory
+    half = len(texts) // 2
+    first, sr = speak(model, texts[:half], prompts[:half], limit)
+    second, sr = speak(model, texts[half:], prompts[half:], limit)
+    return [*first, *second], sr
 
 
 def murmur(model, out, name, rows, normal, example, tries=4):
@@ -190,9 +207,7 @@ def murmur(model, out, name, rows, normal, example, tries=4):
         for whispered, words in PARTS[node]:
             limit = int((len(words) / 6 + 4) * FRAMES_PER_SEC)
             prompts = [mine] * tries + [example] * tries if whispered else [normal]
-            wavs, sr = model.generate_voice_clone(
-                text=[words] * len(prompts), language=["English"] * len(prompts), voice_clone_prompt=prompts,
-                max_new_tokens=limit)
+            wavs, sr = speak(model, [words] * len(prompts), prompts, limit)
             got = [(p is mine, finish(w, sr, whispered)) for p, w in zip(prompts, wavs)]
             got = [(m, w) for m, w in got if w is not None and len(w) > 0.03 * sr * len(words)]
             if not got:
@@ -213,9 +228,7 @@ def murmur(model, out, name, rows, normal, example, tries=4):
 
 def shout(model, out, name, rows, prompt, calm, tries=6):
     for node, text, _ in rows:
-        wavs, sr = model.generate_voice_clone(
-            text=[text] * tries, language=["English"] * tries, voice_clone_prompt=prompt * tries,
-            max_new_tokens=int((len(text) / 7 + 4) * FRAMES_PER_SEC))
+        wavs, sr = speak(model, [text] * tries, prompt * tries, int((len(text) / 7 + 4) * FRAMES_PER_SEC))
         wavs = [w for w in (finish(w, sr, False) for w in wavs) if w is not None]
         best, pitches = angriest(wavs, sr, calm)
         sf.write(out / f"{node}.tmp", wavs[best], sr, format="OGG", subtype="VORBIS")
@@ -231,9 +244,8 @@ def voice(model, a, out, name, rows, prompt, bank, start, done, audio):
     for node, text, _ in laughing:
         parts = pieces(text)
         say = [v for k, v in parts if k == "say"]
-        wavs, sr = model.generate_voice_clone(
-            text=say, language=["English"] * len(say), voice_clone_prompt=prompt * len(say),
-            max_new_tokens=int((max(map(len, say)) / 7 + 4) * FRAMES_PER_SEC)) if say else ([], 24000)
+        wavs, sr = speak(model, say, prompt * len(say),
+                         int((max(map(len, say)) / 7 + 4) * FRAMES_PER_SEC)) if say else ([], 24000)
         sf.write(out / f"{node}.ogg", splice(parts, list(wavs), bank, sr, node), sr, format="OGG", subtype="VORBIS")
         print(f"{name} {node}: laugh added", flush=True)
         done += 1
@@ -252,11 +264,13 @@ def voice(model, a, out, name, rows, prompt, bank, start, done, audio):
                 voice_clone_prompt=prompt,
                 max_new_tokens=int((longest / 7 + 4) * FRAMES_PER_SEC))
         except torch.cuda.OutOfMemoryError:
-            torch.cuda.empty_cache()
             if size == 1:
                 raise
+            wavs = None
+        if wavs is None:
+            torch.cuda.empty_cache()
             size = max(1, size // 2)
-            print("out of memory, batch size now", size, flush=True)
+            print("working in smaller batches of", size, flush=True)
             continue
         for (node, _, mood), wav in zip(part, wavs):
             wav = finish(wav, sr, mood == "whisper")
