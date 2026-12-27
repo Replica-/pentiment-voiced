@@ -120,6 +120,7 @@ contains a junction into the Steam install.
 - `play.cmd`: starts the voiced game
 - `cast/`: the characters' voices, laughs and moods
 - `scenes.txt`: conversations the setup voices
+- `progress.cmd`, `tools/progress.py`: how much of the whole game has a voice, as a page that updates itself
 - `tools/extract.py`: reads dialogue, speakers and emotions from the install into `data/`
 - `tools/cast.py`, `tools/laughs.py`: make a character's reference voice and real laughs
 - `tools/generate.py`, `tools/verify.py`: voice a conversation, and check the clips against the script

@@ -7,6 +7,7 @@
 !/tools/
 !/plugin/
 !/play.cmd
+!/progress.cmd
 /tools/ilspy/
 /plugin/dl/
 __pycache__/

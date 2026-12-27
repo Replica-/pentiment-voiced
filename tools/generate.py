@@ -15,18 +15,12 @@ import numpy as np
 import soundfile as sf
 import torch
 
-ROOT = Path(__file__).resolve().parent.parent
+from progress import ROOT, spoken, update
+
 FRAMES_PER_SEC = 12.5
 MIN_FREE_GB = 6.0
+STATUS = None  # what the progress page says
 PARTS = {}  # node -> whispered_parts, for whispered lines
-
-
-def spoken(raw):
-    """Text to say, or None when the line is only a stage direction."""
-    text = raw.split("<dt>")[0]
-    text = re.sub(r"<[^>]*>|\[[^\]]*\]", "", text)
-    text = re.sub(r"\s+", " ", text).strip()
-    return text if re.search(r"\w", text) else None
 
 
 # "Hehe", "ha ha", "heh heh heh" and so on. "Huh" and a single "heh" are words, not laughs.
@@ -156,6 +150,9 @@ def main():
     model = Qwen3TTSModel.from_pretrained(str(ROOT / "models/base"), device_map="cpu" if a.cpu else "cuda:0",
                                           dtype=torch.float32 if a.cpu else torch.bfloat16, attn_implementation="sdpa")
     out.mkdir(parents=True, exist_ok=True)
+    global STATUS
+    STATUS = f"Making voices now: {a.conv.split('/')[-1].replace('_', ' ')}"
+    update(STATUS)
     start, audio, done = time.time(), 0.0, 0
     for name, rows in todo.items():
         cast = ROOT / "voices/cast" / name
@@ -182,6 +179,7 @@ def main():
                 continue
             done, audio = voice(model, a, out, name, group, prompt, bank, start, done, audio)
     print(f"finished: {done} clips")
+    update()
 
 
 def speak(model, texts, prompts, limit):
@@ -223,6 +221,7 @@ def murmur(model, out, name, rows, normal, example, tries=4):
         sf.write(out / f"{node}.tmp", np.concatenate(joined[:-1]), sr, format="OGG", subtype="VORBIS")
         (out / f"{node}.tmp").replace(out / f"{node}.ogg")
         print(f"{name} {node}: whisper, {'; '.join(notes)}", flush=True)
+        update(STATUS, 5)
     return len(rows)
 
 
@@ -235,6 +234,7 @@ def shout(model, out, name, rows, prompt, calm, tries=6):
         (out / f"{node}.tmp").replace(out / f"{node}.ogg")
         print(f"{name} {node}: angry, tries {[round(p) for p in pitches]} Hz -> {pitches[best]:.0f}"
               + ("" if pitches[best] > 1.5 * calm else "  STILL CALM"), flush=True)
+        update(STATUS, 5)
     return len(rows)
 
 
@@ -286,6 +286,7 @@ def voice(model, a, out, name, rows, prompt, bank, start, done, audio):
         took = time.time() - start
         print(f"{name} {i}/{len(rows)}: {audio:.0f}s audio in {took:.0f}s "
               f"({took / max(audio, 0.1):.2f}x), peak {torch.cuda.max_memory_reserved() / 1e9:.1f} GB", flush=True)
+        update(STATUS, 5)
     return done, audio
 
 

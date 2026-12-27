@@ -1,4 +1,5 @@
-"""Find out how to make a cast voice really laugh: laughs.py ref | try | bank <take>
+"""Find out how to make a cast voice really laugh: laughs.py ref | try | bank <take> [name]
+       laughs.py ref|make <name>...   (make: tries every take until enough laughs are kept)
 
 ref  asks the design model for laughing takes of Saint Grobian's description
 try  voices laughs in two spellings, copying the delivery of each laughing take
@@ -12,23 +13,43 @@ import soundfile as sf
 import torch
 
 from cast import CAST
+from voice_test import VOICES
 from emotion import load
 from generate import ROOT, finish
 
 OUT = ROOT / "voices/test/laugh"
 NAME = "Saint Grobian"
+ENOUGH = 3
+
+
+def describe(name):
+    return VOICES["young_artist"] if name == "Andreas" else CAST[name][0]
+
+
+def said(name):
+    return (ROOT / f"voices/cast/{name}.txt").read_text(encoding="utf-8").strip()
+
+
+def takes(name):
+    """Folder of a character's laughing takes; the first ones, Saint Grobian's, are in OUT itself."""
+    return OUT if name == "Saint Grobian" else OUT / name
+
+
 REF = "Ha ha ha ha ha! Oh, that is too good! Heh heh heh! Stop it, stop it, I can't breathe! Ah, ha ha ha!"
 LINE = "Up to the devil's work again, are you?"
 
 
-def ref():
+def ref(names=(NAME,)):
     model = load("voicedesign", 5.0)
-    torch.manual_seed(11)
-    how = CAST[NAME][0] + " He is laughing out loud uncontrollably, real breathy laughter bursting between the words."
-    wavs, sr = model.generate_voice_design(text=[REF] * 4, language=["English"] * 4, instruct=[how] * 4, max_new_tokens=300)
-    for i, w in enumerate(wavs):
-        sf.write(OUT / f"ref_{i}.wav", w, sr)
-        print(f"ref {i}: {len(w) / sr:.1f}s", flush=True)
+    for name in names:
+        torch.manual_seed(11)
+        how = describe(name) + " Laughing out loud uncontrollably, real breathy laughter bursting between the words."
+        wavs, sr = model.generate_voice_design(text=[REF] * 4, language=["English"] * 4, instruct=[how] * 4,
+                                               max_new_tokens=300)
+        takes(name).mkdir(parents=True, exist_ok=True)
+        for i, w in enumerate(wavs):
+            sf.write(takes(name) / f"ref_{i}.wav", w, sr)
+            print(f"{name} ref {i}: {len(w) / sr:.1f}s", flush=True)
 
 
 def tries():
@@ -55,19 +76,28 @@ def tries():
             print(f"laugh{i} {n}: {len(w) / sr:.1f}s", flush=True)
 
 
-def bank(take):
+def make(names):
+    model = load("base", 5.0)
+    for name in names:
+        kept = 0
+        for take in range(4):
+            if kept < ENOUGH:
+                kept += bank(take, name, model, kept)
+        print(f"{name}: {kept} laughs", flush=True)
+
+
+def bank(take, name=NAME, model=None, kept=0):
     import librosa
     import numpy as np
     from scipy.signal import find_peaks
-    model = load("base", 5.0)
-    cast = ROOT / "voices/cast" / NAME
-    normal = model.create_voice_clone_prompt(ref_audio=f"{cast}.wav", ref_text=CAST[NAME][1])[0]
-    example = model.create_voice_clone_prompt(ref_audio=str(OUT / f"ref_{take}.wav"), ref_text=REF)[0]
+    model = model or load("base", 5.0)
+    cast, before = ROOT / "voices/cast" / name, kept
+    normal = model.create_voice_clone_prompt(ref_audio=f"{cast}.wav", ref_text=said(name))[0]
+    example = model.create_voice_clone_prompt(ref_audio=str(takes(name) / f"ref_{take}.wav"), ref_text=REF)[0]
     example = replace(example, ref_spk_embedding=normal.ref_spk_embedding)
-    keep = ROOT / "voices/cast/laughs" / NAME
+    keep = ROOT / "voices/cast/laughs" / name
     keep.mkdir(parents=True, exist_ok=True)
     texts = ["Ha ha ha ha ha!", "Heh heh heh heh!", "Heh, heh, heh, heh!", "Hah hah hah!"]
-    kept = 0
     for seed in range(20, 26):
         torch.manual_seed(seed)
         wavs, sr = model.generate_voice_clone(text=texts, language=["English"] * 4, max_new_tokens=60,
@@ -86,11 +116,20 @@ def bank(take):
             if good:
                 sf.write(keep / f"{kept:02}.wav", w, sr)
                 kept += 1
-    print("laughs kept:", kept)
+    print("laughs kept:", kept - before, flush=True)
+    return kept - before
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] not in (["ref"], ["try"], ["bank"]):
+    what, rest = (sys.argv + [""])[1], sys.argv[2:]
+    if what not in ("ref", "try", "bank", "make"):
         sys.exit(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
-    ref() if sys.argv[1] == "ref" else tries() if sys.argv[1] == "try" else bank(int(sys.argv[2]))
+    if what == "ref":
+        ref(rest or (NAME,))
+    elif what == "try":
+        tries()
+    elif what == "make":
+        make(rest)
+    else:
+        bank(int(rest[0]), *rest[1:2])
