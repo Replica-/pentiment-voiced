@@ -1,6 +1,6 @@
 """Try emotional versions of a cast voice.
 
-Usage: emotion.py design | clone      (separate processes: one model in VRAM at a time)
+Usage: emotion.py design | clone | retake      (separate processes: one model in VRAM at a time)
 design  makes several takes of each mood from the same voice description
 clone   keeps the take that sounds most like the neutral voice, then voices sample
         lines with the neutral speaker identity and the mood take as the example
@@ -96,8 +96,33 @@ def clone():
     print("done")
 
 
+def retake():
+    """Sad lines again from the heavier takes, and whispers made with whisper_fx."""
+    from dataclasses import replace
+
+    from whisper_fx import whisper
+    for n in SAMPLES["whisper"]:
+        wav, sr = sf.read(OUT / f"whisper_{n}_mixed.wav", dtype="float32")
+        sf.write(OUT / f"whisper_{n}_fx.wav", finish(whisper(wav, sr), sr, True), sr)
+    model = load("base", 5.0)
+    cast = ROOT / "voices/cast/Ferenc"
+    neutral = model.create_voice_clone_prompt(
+        ref_audio=f"{cast}.wav", ref_text=Path(f"{cast}.txt").read_text(encoding="utf-8").strip())[0]
+    lines = {r["node"]: spoken(r["raw"]) for r in map(json.loads, open(ROOT / "data/lines.jsonl", encoding="utf-8"))
+             if r["conv"] == CONV}
+    nodes = SAMPLES["sad"]
+    for i in (0, 1, 4):
+        take = model.create_voice_clone_prompt(ref_audio=str(OUT / f"take_sad_{i}.wav"), ref_text=MOODS["sad"][1])[0]
+        wavs, sr = model.generate_voice_clone(
+            text=[lines[n] for n in nodes], language=["English"] * len(nodes), max_new_tokens=300,
+            voice_clone_prompt=[replace(take, ref_spk_embedding=neutral.ref_spk_embedding)] * len(nodes))
+        for n, wav in zip(nodes, wavs):
+            sf.write(OUT / f"sad_{n}_t{i}.wav", finish(wav, sr, False), sr)
+    print("done")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in ("design", "clone"):
+    if len(sys.argv) != 2 or sys.argv[1] not in ("design", "clone", "retake"):
         sys.exit(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
     globals()[sys.argv[1]]()
