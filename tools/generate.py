@@ -18,6 +18,7 @@ import torch
 ROOT = Path(__file__).resolve().parent.parent
 FRAMES_PER_SEC = 12.5
 MIN_FREE_GB = 6.0
+PARTS = {}  # node -> whispered_parts, for whispered lines
 
 
 def spoken(raw):
@@ -80,6 +81,25 @@ def angriest(tries, sr, calm):
     return min(range(len(tries)), key=lambda i: abs(pitches[i] - 2 * calm)), pitches
 
 
+def whispered_parts(raw):
+    """[(is whispered, words)] for a line, since some lines only whisper their last words."""
+    out = []
+    for i, bit in enumerate(re.split(r"</?whisper>", raw.split("<dt>")[0])):
+        words = spoken(bit)
+        if words:
+            out.append((i % 2 == 1, words))
+    return out
+
+
+def voicedness(wav, sr):
+    """Share of the loud parts that carry a vocal tone: about 0 for a whisper, 0.9 for speech."""
+    import librosa
+    wav = np.asarray(wav, np.float32)
+    _, voiced, _ = librosa.pyin(wav, fmin=60, fmax=450, sr=sr, frame_length=2048, hop_length=512)
+    rms = librosa.feature.rms(y=wav, frame_length=2048, hop_length=512)[0][:len(voiced)]
+    return float(np.mean(voiced[rms > 0.15 * rms.max()]))
+
+
 def finish(wav, sr, quiet):
     """Trim silence at both ends and even out the loudness."""
     wav = np.asarray(wav, dtype=np.float32)
@@ -100,10 +120,11 @@ def main():
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--nodes", help="only these node numbers, comma separated")
     ap.add_argument("--cpu", action="store_true", help="slow, but leaves the GPU alone")
+    ap.add_argument("--out", help="write clips to this folder instead of the game's voices")
     a = ap.parse_args()
     only = {int(n) for n in a.nodes.split(",")} if a.nodes else None
 
-    out = ROOT / "voices/lines" / a.conv
+    out = Path(a.out) if a.out else ROOT / "voices/lines" / a.conv
     todo, silent = {}, 0
     for r in map(json.loads, open(ROOT / "data/lines.jsonl", encoding="utf-8")):
         if r["conv"] != a.conv or (only and r["node"] not in only):
@@ -112,6 +133,8 @@ def main():
         if text is None:
             silent += 1
         elif not (out / f"{r['node']}.ogg").exists():
+            if mood_of(r) == "whisper":
+                PARTS[r["node"]] = whispered_parts(r["raw"])
             todo.setdefault(r["name"], []).append((r["node"], text, mood_of(r)))
     print({k: len(v) for k, v in todo.items()}, "to do;", silent, "stage directions skipped", flush=True)
     for name in todo:
@@ -148,12 +171,44 @@ def main():
                 item = model.create_voice_clone_prompt(
                     ref_audio=str(take), ref_text=take.with_suffix(".txt").read_text(encoding="utf-8").strip())[0]
                 prompt = [replace(item, ref_spk_embedding=normal[0].ref_spk_embedding)]
+            if take and take.stem == "whisper":
+                done += murmur(model, out, name, group, normal[0], item)
+                continue
             if take and take.stem == "angry":
                 calm = pitch(*sf.read(f"{cast}.wav", dtype="float32"))
                 done += shout(model, out, name, group, prompt, calm)
                 continue
             done, audio = voice(model, a, out, name, group, prompt, bank, start, done, audio)
     print(f"finished: {done} clips")
+
+
+def murmur(model, out, name, rows, normal, example, tries=4):
+    """Whispered lines: try with this character's identity and with the example's own, keep the least voiced."""
+    mine = replace(example, ref_spk_embedding=normal.ref_spk_embedding)
+    for node, text, _ in rows:
+        joined, notes = [], []
+        for whispered, words in PARTS[node]:
+            limit = int((len(words) / 6 + 4) * FRAMES_PER_SEC)
+            prompts = [mine] * tries + [example] * tries if whispered else [normal]
+            wavs, sr = model.generate_voice_clone(
+                text=[words] * len(prompts), language=["English"] * len(prompts), voice_clone_prompt=prompts,
+                max_new_tokens=limit)
+            got = [(p is mine, finish(w, sr, whispered)) for p, w in zip(prompts, wavs)]
+            got = [(m, w) for m, w in got if w is not None and len(w) > 0.03 * sr * len(words)]
+            if not got:
+                raise SystemExit(f"no usable try for {name} {node}")
+            if whispered:
+                # A whisper in the character's own identity wins unless it has tone in it.
+                tone = [voicedness(w, sr) for _, w in got]
+                best = min(range(len(got)), key=lambda i: (round(max(0, tone[i] - 0.1), 1), not got[i][0], tone[i]))
+                notes.append(f"tone {[round(t, 2) for t in tone]} -> {tone[best]:.2f} {'own' if got[best][0] else 'example'} identity")
+            else:
+                best = 0
+            joined += [got[best][1], np.zeros(int(0.12 * sr), np.float32)]
+        sf.write(out / f"{node}.tmp", np.concatenate(joined[:-1]), sr, format="OGG", subtype="VORBIS")
+        (out / f"{node}.tmp").replace(out / f"{node}.ogg")
+        print(f"{name} {node}: whisper, {'; '.join(notes)}", flush=True)
+    return len(rows)
 
 
 def shout(model, out, name, rows, prompt, calm, tries=6):
