@@ -10,8 +10,8 @@ for try in 1 2 3 4 5 6 7 8; do
         [ "$free" -ge $need ] && [ "$commit" -ge 10 ] && ok=$((ok + 1)) || ok=0
         sleep 10
     done
-    out=$("$@" 2>&1); code=$?
-    echo "$out"
-    echo "$out" | grep -qE "GPU busy|OutOfMemory|out of memory|paging file" || exit $code
+    log=$(mktemp)
+    "$@" 2>&1 | tee "$log"; code=${PIPESTATUS[0]}
+    grep -qE "GPU busy|OutOfMemory|out of memory|paging file" "$log" || exit $code
 done
 exit 1

@@ -9,7 +9,6 @@ from pathlib import Path
 
 import soundfile as sf
 import torch
-from qwen_tts import Qwen3TTSModel
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "voices" / "test"
@@ -44,6 +43,7 @@ def load(name):
     free = torch.cuda.mem_get_info()[0] / 1e9
     if free < NEED_GB:
         sys.exit(f"GPU busy: only {free:.1f} GB free, need about {NEED_GB} GB")
+    from qwen_tts import Qwen3TTSModel  # slow to import, so only when a model is needed
     return Qwen3TTSModel.from_pretrained(
         str(ROOT / "models" / name), device_map="cuda:0",
         dtype=torch.bfloat16, attn_implementation="sdpa")

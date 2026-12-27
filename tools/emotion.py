@@ -44,9 +44,11 @@ def load(name, need):
 
 
 def design():
-    model = load("voicedesign", 5.5)
+    model = load("voicedesign", 5.0)
     base = VOICES["ferenc"].replace(", measured and sorrowful natural delivery.", ".")
     for mood, (how, text) in MOODS.items():
+        if (OUT / f"take_{mood}_{TAKES - 1}.wav").exists():
+            continue
         start = time.time()
         wavs, sr = model.generate_voice_design(
             text=[text] * TAKES, language=["English"] * TAKES, instruct=[f"{base} {how}"] * TAKES,
@@ -58,7 +60,7 @@ def design():
 
 def clone():
     from dataclasses import replace
-    model = load("base", 6.0)
+    model = load("base", 5.0)
     cast = ROOT / "voices/cast/Ferenc"
     neutral = model.create_voice_clone_prompt(
         ref_audio=f"{cast}.wav", ref_text=Path(f"{cast}.txt").read_text(encoding="utf-8").strip())[0]

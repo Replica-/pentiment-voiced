@@ -11,17 +11,20 @@ namespace PentimentVoice;
 /// <summary>
 /// Unattended walk through one conversation, for screenshots and recordings.
 /// PENTIMENT_VOICE_DEMO=mapGuid|conversationGuid|startNode|preferred reply nodes (comma separated)|output folder|day,hour|character name
+/// With "opening" as the map it plays the dream that opens a new game instead.
 /// </summary>
 internal static class Demo
 {
     private static readonly string Spec = Environment.GetEnvironmentVariable("PENTIMENT_VOICE_DEMO");
     internal static bool Active => !string.IsNullOrEmpty(Spec);
 
-    private enum Step { Menu, FirstScene, Leave, Travel, Settle, Start, Talk, Done }
+    private enum Step { Menu, FirstScene, Leave, Travel, Settle, Start, Opening, Talk, Done }
+    private static bool Opening => Spec.StartsWith("opening|");
     private static Step _step;
     private static float _next = 5f, _nodeAt;
     private static int _shots;
-    private static bool _shotTaken;
+    private static bool _shotTaken, _arrived, _pointing;
+    private static int _hoverStep;
     private static string _node = "start", _choicesFor;
 
     internal static void NodeEntered(int node)
@@ -53,9 +56,13 @@ internal static class Demo
                 var state = UnityEngine.Object.FindObjectOfType<GameState>();
                 if (!scene.Contains("MainMenu") || state == null) return;
                 Application.runInBackground = true;
+                // Windowless runs otherwise reach thousands of frames a second.
+                if (Application.isBatchMode) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = 60; }
                 Say("new game");
-                state.NewGame(2, true);
-                _step = Step.FirstScene;
+                VoicePlayer.TestPointer = new Vector2(-1f, -1f);
+                state.NewGame(2, true);  // true skips the parchment-scraping minigame, which needs a player
+                _step = Opening ? Step.Opening : Step.FirstScene;
+                _nodeAt = Time.realtimeSinceStartup;
                 break;
             case Step.FirstScene:
                 if (scene.Contains("MainMenu") || GameState.IsSceneLoading || GameState.PlayerCharacter == null) return;
@@ -90,6 +97,24 @@ internal static class Demo
                 _step = Step.Talk;
                 var mgr = UnityEngine.Object.FindObjectOfType<ConversationManager>();
                 mgr.StartConversation(new Il2CppSystem.Guid(spec[1]), int.Parse(spec[2]), GameState.PlayerCharacter.gameObject);
+                break;
+            case Step.Opening:
+                // The dream's cutscene pauses at once and lets the player walk around, so start the talk ourselves.
+                var dream = UnityEngine.Object.FindObjectsOfType<Cutscene>().FirstOrDefault(c => c.m_cutscenePlayBegan);
+                if (GameState.IsSceneLoading || dream == null) return;
+                if (!_arrived)
+                {
+                    _arrived = true;
+                    _next += 6f;
+                    Say($"arrived in {dream.name}; player {dream.m_playableCharacter?.name}, main {GameState.PlayerCharacter?.name}");
+                    return;
+                }
+                Say("conversation start");
+                _nodeAt = Time.realtimeSinceStartup;
+                _step = Step.Talk;
+                UnityEngine.Object.FindObjectOfType<ConversationManager>().StartConversation(
+                    new Il2CppSystem.Guid(spec[1]), int.Parse(spec[2]), dream.m_playableCharacter ?? GameState.PlayerCharacter.gameObject);
+                _next += 2f;
                 break;
             case Step.Talk:
                 Talk(spec);
@@ -145,12 +170,17 @@ internal static class Demo
 
     private static void Talk(string[] spec)
     {
-        if (VoicePlayer.Instance.IsPlaying) return;
+        if (VoicePlayer.Instance.IsPlaying && !_pointing) return;
+        _pointing = false;
         if (Plugin.LogNodes.Value) Say($"tick node={_node} age={Time.realtimeSinceStartup - _nodeAt:0.0}");
         var display = UnityEngine.Object.FindObjectOfType<ConversationDisplayManager>().GetCurrentInteractiveDisplay();
+        // The game runs the dream again after our copy ends, so stop at its last line.
+        if (Opening && _node == "80") { Say("finished"); _step = Step.Done; return; }
         if (display == null || display.FlowChartPlayer == null || display.FlowChartPlayer.Completed
             || Time.realtimeSinceStartup - _nodeAt > 40f)
         {
+            // Cutscenes leave gaps between lines.
+            if (Opening && Time.realtimeSinceStartup - _nodeAt < 15f) return;
             Say("finished");
             _step = Step.Done;
             return;
@@ -179,6 +209,34 @@ internal static class Demo
             var pick = 0;
             for (var i = 0; i < nodes.Count; i++)
                 if (wanted.Contains(nodes[i].NodeID.ToString())) pick = i;
+            // Point at a different reply first, then at the wanted one, the way a mouse would.
+            var texts = bubble.AllTexts;
+            if (_hoverStep < 3)
+            {
+                if (_hoverStep == 0)
+                {
+                    // The game has highlighted the first reply: move the pretend mouse onto it.
+                    _hoverStep++;
+                    var area = texts[0].FocusTransform;
+                    var canvas = area.GetComponentInParent<Canvas>().rootCanvas;
+                    var camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+                    var middle = RectTransformUtility.WorldToScreenPoint(camera, area.TransformPoint(area.rect.center));
+                    Say($"mouse {VoicePlayer.MousePosition()?.ToString() ?? "none"} -> {middle.x:0},{middle.y:0} of {Screen.width}x{Screen.height}, reply {nodes[0].NodeID}");
+                    VoicePlayer.TestPointer = middle;
+                    _next = Time.realtimeSinceStartup + 1.2f;
+                    _pointing = true;
+                    return;
+                }
+                var at = _hoverStep++ == 1 && nodes.Count > 1 ? (pick + 1) % nodes.Count : pick;
+                Say($"pointing at node {nodes[at].NodeID}");
+                for (var i = 0; i < texts.Count; i++) if (i != at) texts[i].SetFocused(false);
+                texts[at].SetFocused(true);
+                _next = Time.realtimeSinceStartup + (at == pick ? 0.6f : 1.2f);
+                _pointing = at != pick;
+                return;
+            }
+            _hoverStep = 0;
+            VoicePlayer.TestPointer = new Vector2(-1f, -1f);
             Say($"choices: {nodes.Count}, picking node {nodes[pick].NodeID}");
             ScreenCapture.CaptureScreenshot(Path.Combine(spec[4], $"{++_shots:00}_choices.png"));
             bubble.QuickPickResponse(pick);

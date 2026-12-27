@@ -19,6 +19,7 @@ public class Plugin : BasePlugin
     internal static ManualLogSource Logger;
     internal static ConfigEntry<float> Volume;
     internal static ConfigEntry<bool> VoicePlayer;
+    internal static ConfigEntry<bool> SpeakOnHover;
     internal static ConfigEntry<bool> LogNodes;
     internal static string VoiceDir;
 
@@ -26,7 +27,9 @@ public class Plugin : BasePlugin
     {
         Logger = Log;
         Volume = Config.Bind("Audio", "Volume", 1.0f, "Voice volume, 0 to 1");
-        VoicePlayer = Config.Bind("Audio", "VoicePlayerLines", true, "Also speak the replies you choose");
+        VoicePlayer = Config.Bind("Audio", "VoicePlayerLines", true, "Also speak your own replies");
+        SpeakOnHover = Config.Bind("Audio", "SpeakRepliesOnHover", true,
+            "Speak a reply while you point at it, instead of after you pick it");
         LogNodes = Config.Bind("Debug", "LogNodes", false, "Log every dialogue node and its expected file");
         var dir = Config.Bind("Audio", "VoiceFolder", "../voices/lines",
             "Folder with <conversation>/<node>.ogg, relative to the launch folder").Value;
@@ -57,6 +60,21 @@ internal static class Hooks
         catch (Exception e) { Plugin.Logger.LogError(e); }
     }
 
+    /// <summary>A reply gains focus when the mouse points at it or the controller moves to it.</summary>
+    [HarmonyPostfix]
+    [HarmonyPatch(typeof(ConversationText), nameof(ConversationText.SetFocused))]
+    private static void ReplyFocused(ConversationText __instance, bool isFocused)
+    {
+        try
+        {
+            var node = __instance.Node;
+            if (node == null || node.GetIl2CppType().Name != "PlayerResponseNode") return;
+            var conv = __instance.m_flowChart?.TryCast<Conversation>();
+            if (conv != null) VoicePlayer.Instance?.Hover(conv.StringTableName, node.NodeID, isFocused, __instance.FocusTransform);
+        }
+        catch (Exception e) { Plugin.Logger.LogError(e); }
+    }
+
     [HarmonyPostfix]
     [HarmonyPatch(typeof(ConversationDisplay), nameof(ConversationDisplay.EndFlowChart))]
     private static void Ended() => VoicePlayer.Instance?.ConversationEnded();
@@ -69,6 +87,14 @@ public class VoicePlayer : MonoBehaviour
     private AudioClip _clip;
     private string _queued;
     private bool _playingReply;
+    private string _hovered;        // reply being pointed at, waiting to be spoken
+    private float _hoverAt;
+    private string _spokenReply;    // last reply spoken because it was pointed at
+    private bool _listOpened;       // nothing highlighted yet since the last line
+    private string _auto;           // reply highlighted by the game itself
+    private RectTransform _autoArea;
+    internal static Vector2? TestPointer;
+    private const float HoverDelay = 0.15f;  // so sweeping the mouse across the list stays quiet
 
     public VoicePlayer(IntPtr ptr) : base(ptr) { }
 
@@ -89,16 +115,81 @@ public class VoicePlayer : MonoBehaviour
             _queued = null;
             Play(next);
         }
+        if (_auto != null && PointerOver(_autoArea))
+        {
+            _hovered = File.Exists(_auto) ? _auto : null;
+            _hoverAt = Time.unscaledTime;
+            _auto = null;
+        }
+        // Whoever is speaking finishes first, except another reply being previewed.
+        if (_hovered != null && Time.unscaledTime - _hoverAt >= HoverDelay && (!_source.isPlaying || _playingReply))
+        {
+            _spokenReply = _hovered;
+            _hovered = null;
+            _source.Stop();
+            _playingReply = true;
+            Play(_spokenReply);
+        }
         SelfTest.Tick();
         Demo.Tick();
     }
 
+    private static bool PointerOver(RectTransform area)
+    {
+        var mouse = TestPointer ?? MousePosition();
+        if (area == null || mouse == null) return false;
+        var canvas = area.GetComponentInParent<Canvas>()?.rootCanvas;
+        var camera = canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
+        return RectTransformUtility.RectangleContainsScreenPoint(area, mouse.Value, camera);
+    }
+
+    internal static Vector2? MousePosition() => UnityEngine.InputSystem.Mouse.current?.position?.ReadValue();
+
+    private static string FileFor(string table, int node) =>
+        Path.Combine(Plugin.VoiceDir, table.ToLowerInvariant().Replace('/', Path.DirectorySeparatorChar), node + ".ogg");
+
+    internal void Hover(string table, int node, bool on, RectTransform area)
+    {
+        if (!Plugin.SpeakOnHover.Value || !Plugin.VoicePlayer.Value) return;
+        var file = FileFor(table, node);
+        if (Plugin.LogNodes.Value) Plugin.Logger.LogInfo($"hover {table}/{node} on={on}");
+        if (!on)
+        {
+            if (_hovered == file) _hovered = null;
+            if (_auto == file) _auto = null;
+            return;
+        }
+        // The game highlights one reply by itself when a list opens. Only speak that one
+        // once the mouse is really on it; any later change of highlight is the player's doing.
+        if (_listOpened)
+        {
+            _listOpened = false;
+            _auto = file;
+            _autoArea = area;
+            return;
+        }
+        _auto = null;
+        if (_hovered == file || (_spokenReply == file && _playingReply && _source.isPlaying)) return;
+        _hovered = File.Exists(file) ? file : null;
+        _hoverAt = Time.unscaledTime;
+    }
+
     internal void Enter(string table, int node, bool reply)
     {
-        var file = Path.Combine(Plugin.VoiceDir, table.ToLowerInvariant().Replace('/', Path.DirectorySeparatorChar), node + ".ogg");
+        var file = FileFor(table, node);
         var exists = File.Exists(file) && (!reply || Plugin.VoicePlayer.Value);
+        _hovered = _auto = null;
+        _listOpened = true;
         Demo.NodeEntered(node);
         if (Plugin.LogNodes.Value) Plugin.Logger.LogInfo($"node {table}/{node} reply={reply} voiced={exists}");
+
+        // Already spoken while it was pointed at: don't repeat it.
+        if (reply && _spokenReply == file)
+        {
+            _spokenReply = null;
+            return;
+        }
+        _spokenReply = null;
 
         // The answer to a chosen reply arrives while the reply is still being spoken: let it finish.
         if (!reply && _playingReply && _source.isPlaying)
@@ -113,7 +204,7 @@ public class VoicePlayer : MonoBehaviour
         if (exists) Play(file);
     }
 
-    internal void ConversationEnded() => _queued = null;
+    internal void ConversationEnded() => _queued = _hovered = _spokenReply = null;
 
     internal bool IsPlaying => _source.isPlaying;
 

@@ -1,6 +1,7 @@
 """Combine data/demo/raw.mkv with the clips the plugin logged into data/demo/scene.mp4."""
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -9,7 +10,12 @@ t0 = int((D / "record_start.txt").read_text())
 log = (ROOT / "game/BepInEx/LogOutput.log").read_text(encoding="utf-8", errors="replace")
 clips = [(int(a) - t0, f) for a, f in re.findall(r"playing at=(\d+) (.+?\.ogg) length", log)]
 start = max(0, int(re.search(r"demo (\d+) conversation start", log)[1]) - t0 - 1500)
-end = int(re.search(r"demo (\d+) finished", log)[1]) - t0
+done = re.search(r"demo (\d+) finished", log)
+end = int(done[1]) - t0 if done else 10 ** 9
+if len(sys.argv) > 1:  # node number of the scene's last line
+    last = re.search(rf"playing at=(\d+) .+?[\\/]{sys.argv[1]}\.ogg length=([\d.]+)", log)
+    end = int(last[1]) - t0 + int(float(last[2]) * 1000) + 1500
+clips = [c for c in clips if c[0] < end]
 cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(D / "raw.mkv")]
 for _, f in clips:
     cmd += ["-i", f]

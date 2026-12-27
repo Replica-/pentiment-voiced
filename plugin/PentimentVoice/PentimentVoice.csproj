@@ -19,6 +19,8 @@
     <Reference Include="$(Game)BepInEx\interop\Il2Cppmscorlib.dll" Private="false" />
     <Reference Include="$(Game)BepInEx\interop\Il2CppSystem.dll" Private="false" />
     <Reference Include="$(Game)BepInEx\interop\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\Unity.InputSystem.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\UnityEngine.UIModule.dll" Private="false" />
     <Reference Include="$(Game)BepInEx\interop\Assembly-CSharp-firstpass.dll" Private="false" />
     <Reference Include="$(Game)BepInEx\interop\OEIFormats.dll" Private="false" />
     <Reference Include="$(Game)BepInEx\interop\UnityEngine.CoreModule.dll" Private="false" />
