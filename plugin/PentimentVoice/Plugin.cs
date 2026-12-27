@@ -90,12 +90,14 @@ public class VoicePlayer : MonoBehaviour
             Play(next);
         }
         SelfTest.Tick();
+        Demo.Tick();
     }
 
     internal void Enter(string table, int node, bool reply)
     {
         var file = Path.Combine(Plugin.VoiceDir, table.ToLowerInvariant().Replace('/', Path.DirectorySeparatorChar), node + ".ogg");
         var exists = File.Exists(file) && (!reply || Plugin.VoicePlayer.Value);
+        Demo.NodeEntered(node);
         if (Plugin.LogNodes.Value) Plugin.Logger.LogInfo($"node {table}/{node} reply={reply} voiced={exists}");
 
         // The answer to a chosen reply arrives while the reply is still being spoken: let it finish.
@@ -127,7 +129,7 @@ public class VoicePlayer : MonoBehaviour
             _source.volume = SelfTest.Active ? 0f : Mathf.Clamp01(Plugin.Volume.Value);
             _source.Play();
             if (Plugin.LogNodes.Value)
-                Plugin.Logger.LogInfo($"playing {file} length={_clip.length:0.00}s isPlaying={_source.isPlaying}");
+                Plugin.Logger.LogInfo($"playing at={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} {file} length={_clip.length:0.00}s isPlaying={_source.isPlaying}");
         }
         catch (Exception e) { Plugin.Logger.LogError($"{file}: {e}"); }
     }
@@ -164,7 +166,7 @@ internal static class SelfTest
     private static float _next = 10f;
     private static string _scene;
     private static bool _newGame;
-    internal static bool Active => !string.IsNullOrEmpty(Spec);
+    internal static bool Active => !string.IsNullOrEmpty(Spec) || Demo.Active;
 
     internal static void Tick()
     {
