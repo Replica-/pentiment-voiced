@@ -10,19 +10,19 @@ namespace PentimentVoice;
 
 /// <summary>
 /// Unattended walk through one conversation, for screenshots and recordings.
-/// PENTIMENT_VOICE_DEMO=mapGuid|conversationGuid|startNode|preferred reply nodes (comma separated)|output folder|day,hour
+/// PENTIMENT_VOICE_DEMO=mapGuid|conversationGuid|startNode|preferred reply nodes (comma separated)|output folder|day,hour|character name
 /// </summary>
 internal static class Demo
 {
     private static readonly string Spec = Environment.GetEnvironmentVariable("PENTIMENT_VOICE_DEMO");
     internal static bool Active => !string.IsNullOrEmpty(Spec);
 
-    private enum Step { Menu, FirstScene, Leave, Travel, Settle, Talk, Done }
+    private enum Step { Menu, FirstScene, Leave, Travel, Settle, Start, Talk, Done }
     private static Step _step;
     private static float _next = 5f, _nodeAt;
     private static int _shots;
     private static bool _shotTaken;
-    private static string _node = "start";
+    private static string _node = "start", _choicesFor;
 
     internal static void NodeEntered(int node)
     {
@@ -80,9 +80,12 @@ internal static class Demo
                 _next += 3f;
                 break;
             case Step.Settle:
-                Say("everyone: " + string.Join(", ", Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<Character>())
-                    .Select(o => o.Cast<Character>()).Where(c => c.gameObject.scene.IsValid())
-                    .Select(c => $"{c.gameObject.name}@{c.gameObject.scene.name}{(c.gameObject.activeInHierarchy ? "" : "(hidden)")}{c.transform.position}")));
+                HideDream();
+                Wake(spec[6]);
+                _step = Step.Start;
+                _next += 3f;
+                break;
+            case Step.Start:
                 Say("conversation start");
                 _step = Step.Talk;
                 var mgr = UnityEngine.Object.FindObjectOfType<ConversationManager>();
@@ -91,6 +94,52 @@ internal static class Demo
             case Step.Talk:
                 Talk(spec);
                 break;
+        }
+    }
+
+    /// <summary>Skipping the intro leaves its dream courtyard loaded behind every later scene.</summary>
+    private static void HideDream()
+    {
+        var player = GameState.PlayerCharacter.transform;
+        foreach (var c in UnityEngine.Object.FindObjectsOfType<Character>())
+        {
+            if (!c.gameObject.name.Contains("PresterJohn")) continue;
+            Transform top = null;
+            for (var t = c.transform; t != null; t = t.parent)
+            {
+                var kids = string.Join(", ", Enumerable.Range(0, Math.Min(t.childCount, 14)).Select(k => t.GetChild(k).name));
+                Say($"dream chain {t.name} player={player.IsChildOf(t)}: {kids}");
+                if (!player.IsChildOf(t)) top = t;
+            }
+            Say($"dream hidden: {top?.name}");
+            top?.gameObject.SetActive(false);
+        }
+        // The cutscene also hid the player.
+        for (var t = player; t != null; t = t.parent)
+        {
+            Say($"player {t.name} active={t.gameObject.activeSelf} at {t.position}");
+            if (!t.gameObject.activeSelf) t.gameObject.SetActive(true);
+        }
+        foreach (var r in player.GetComponentsInChildren<Renderer>(true))
+        {
+            Say($"player renderer {r.name} enabled={r.enabled} active={r.gameObject.activeInHierarchy} layer={r.gameObject.layer}");
+            r.enabled = true;
+            for (var t = r.transform; t != player; t = t.parent) if (t.name.Contains("Skeleton")) t.gameObject.SetActive(true);
+        }
+    }
+
+    /// <summary>A scene reached without its usual doorway leaves the act's cast switched off.</summary>
+    private static void Wake(string name)
+    {
+        foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<Character>()))
+        {
+            var c = o.Cast<Character>();
+            if (!c.gameObject.scene.IsValid() || !c.gameObject.name.EndsWith("_" + name)) continue;
+            for (var t = c.transform; t != null; t = t.parent)
+            {
+                Say($"wake {t.name} active={t.gameObject.activeSelf} at {t.position}");
+                if (!t.gameObject.activeSelf) t.gameObject.SetActive(true);
+            }
         }
     }
 
@@ -108,6 +157,9 @@ internal static class Demo
         }
         if (!_shotTaken)
         {
+            // Let the handwriting finish, or give up waiting after a while.
+            if (display.ActiveBubble != null && !display.ActiveBubble.IsBlockingAnimationFinished
+                && Time.realtimeSinceStartup - _nodeAt < 12f) return;
             _shotTaken = true;
             ScreenCapture.CaptureScreenshot(Path.Combine(spec[4], $"{++_shots:00}_node{_node}.png"));
             return;
@@ -117,6 +169,12 @@ internal static class Demo
         if (nodes != null && nodes.Count > 0 && nodes[0].GetIl2CppType().Name == "PlayerResponseNode"
             && nodes[0].NodeID.ToString() != _node)
         {
+            if (_choicesFor != _node)
+            {
+                _choicesFor = _node;
+                _next = Time.realtimeSinceStartup + 4f;
+                return;
+            }
             var wanted = spec[3].Split(',');
             var pick = 0;
             for (var i = 0; i < nodes.Count; i++)

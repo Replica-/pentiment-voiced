@@ -45,12 +45,15 @@ def main():
     ap.add_argument("conv")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--batch", type=int, default=8)
+    ap.add_argument("--nodes", help="only these node numbers, comma separated")
+    ap.add_argument("--cpu", action="store_true", help="slow, but leaves the GPU alone")
     a = ap.parse_args()
+    only = {int(n) for n in a.nodes.split(",")} if a.nodes else None
 
     out = ROOT / "voices/lines" / a.conv
     todo, silent = {}, 0
     for r in map(json.loads, open(ROOT / "data/lines.jsonl", encoding="utf-8")):
-        if r["conv"] != a.conv:
+        if r["conv"] != a.conv or (only and r["node"] not in only):
             continue
         text = spoken(r["raw"])
         if text is None:
@@ -63,13 +66,16 @@ def main():
     if not todo:
         return
 
-    free, total = torch.cuda.mem_get_info()
-    if free < MIN_FREE_GB * 1e9:
-        raise SystemExit(f"GPU busy: only {free / 1e9:.1f} GB free")
-    # Fail with an out-of-memory error rather than spill into slow system RAM.
-    torch.cuda.set_per_process_memory_fraction((free - 0.6e9) / total)
+    if a.cpu:
+        torch.set_num_threads(8)
+    else:
+        free, total = torch.cuda.mem_get_info()
+        if free < MIN_FREE_GB * 1e9:
+            raise SystemExit(f"GPU busy: only {free / 1e9:.1f} GB free")
+        # Fail with an out-of-memory error rather than spill into slow system RAM.
+        torch.cuda.set_per_process_memory_fraction((free - 0.6e9) / total)
     from qwen_tts import Qwen3TTSModel
-    model = Qwen3TTSModel.from_pretrained(str(ROOT / "models/base"), device_map="cuda:0",
+    model = Qwen3TTSModel.from_pretrained(str(ROOT / "models/base"), device_map="cpu" if a.cpu else "cuda:0",
                                           dtype=torch.bfloat16, attn_implementation="sdpa")
     out.mkdir(parents=True, exist_ok=True)
     start, audio, done = time.time(), 0.0, 0
