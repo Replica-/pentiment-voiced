@@ -1,0 +1,12 @@
+# Allowlist: only our own source is tracked. Game files, extracted text,
+# decompiled output, models and generated audio must never be committed.
+/*
+!/.gitignore
+!/README.md
+!/tools/
+!/plugin/
+/tools/ilspy/
+/plugin/dl/
+__pycache__/
+bin/
+obj/

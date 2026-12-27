@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <AssemblyName>PentimentVoice</AssemblyName>
+    <RootNamespace>PentimentVoice</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <Game>$(MSBuildThisFileDirectory)..\..\game\</Game>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="NVorbis" Version="0.10.5" />
+    <Reference Include="$(Game)BepInEx\core\BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\core\BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\core\0Harmony.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\core\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\core\Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\Il2Cppmscorlib.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\Il2CppSystem.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\Assembly-CSharp-firstpass.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\OEIFormats.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\UnityEngine.AudioModule.dll" Private="false" />
+  </ItemGroup>
+  <Target Name="Deploy" AfterTargets="Build">
+    <Copy SourceFiles="$(OutDir)PentimentVoice.dll;$(OutDir)NVorbis.dll" DestinationFolder="$(Game)BepInEx\plugins\PentimentVoice" />
+  </Target>
+</Project>
