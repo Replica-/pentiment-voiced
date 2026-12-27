@@ -5,6 +5,7 @@
 !/README.md
 !/tools/
 !/plugin/
+!/play.cmd
 /tools/ilspy/
 /plugin/dl/
 __pycache__/

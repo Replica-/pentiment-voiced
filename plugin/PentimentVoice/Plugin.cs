@@ -34,6 +34,7 @@ public class Plugin : BasePlugin
 
         AddComponent<VoicePlayer>();
         new Harmony("local.pentiment.voice").PatchAll(typeof(Hooks));
+        if (SelfTest.Active) LogNodes.Value = true;
         if (SelfTest.Active) new Harmony("local.pentiment.voice.test").PatchAll(typeof(NoSaves));
         Log.LogInfo($"Voices: {VoiceDir} (exists: {Directory.Exists(VoiceDir)})");
     }
@@ -123,7 +124,7 @@ public class VoicePlayer : MonoBehaviour
             _clip = AudioClip.Create(Path.GetFileName(file), samples.Length / channels, channels, rate, false);
             _clip.SetData(samples, 0);
             _source.clip = _clip;
-            _source.volume = Mathf.Clamp01(Plugin.Volume.Value);
+            _source.volume = SelfTest.Active ? 0f : Mathf.Clamp01(Plugin.Volume.Value);
             _source.Play();
             if (Plugin.LogNodes.Value)
                 Plugin.Logger.LogInfo($"playing {file} length={_clip.length:0.00}s isPlaying={_source.isPlaying}");
@@ -155,13 +156,14 @@ internal static class NoSaves
     }
 }
 
-/// <summary>Set PENTIMENT_VOICE_TEST=conversationGuid:node to start a conversation unattended.</summary>
+/// <summary>Set PENTIMENT_VOICE_TEST=conversationGuid:node:conversationKey to start a conversation unattended.</summary>
 internal static class SelfTest
 {
     private static readonly string Spec = Environment.GetEnvironmentVariable("PENTIMENT_VOICE_TEST");
     private static bool _done;
     private static float _next = 10f;
     private static string _scene;
+    private static bool _newGame;
     internal static bool Active => !string.IsNullOrEmpty(Spec);
 
     internal static void Tick()
@@ -173,12 +175,25 @@ internal static class SelfTest
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
             var mgr = UnityEngine.Object.FindObjectOfType<ConversationManager>();
             var displays = UnityEngine.Object.FindObjectOfType<ConversationDisplayManager>();
-            var state = $"{scene} manager={mgr != null} displays={displays != null}";
+            var state = $"{scene} manager={mgr != null} displays={displays != null} loading={GameState.IsSceneLoading}";
             if (state != _scene) Plugin.Logger.LogInfo($"selftest: t={Time.realtimeSinceStartup:0} scene={_scene = state}");
-            if (mgr == null || displays == null || !scene.Contains("MainMenu")) return;
-            _done = true;
+            if (mgr == null || displays == null) return;
             var parts = Spec.Split(':');
-            var player = mgr.StartConversation(new Il2CppSystem.Guid(parts[0]), int.Parse(parts[1]), mgr.gameObject);
+            var id = new Il2CppSystem.Guid(parts[0]);
+            var node = int.Parse(parts[1]);
+            if (!_newGame)
+            {
+                if (!scene.Contains("MainMenu")) return;
+                _newGame = true;
+                // Part 1: decoding and audio output, without any game state.
+                VoicePlayer.Instance.Enter(parts[2], node, false);
+                // Part 2 needs a player character, so start a game (saving is blocked).
+                UnityEngine.Object.FindObjectOfType<GameState>().NewGame(2, true);
+                return;
+            }
+            if (scene.Contains("MainMenu") || GameState.IsSceneLoading) return;
+            _done = true;
+            var player = mgr.StartConversation(id, node, mgr.gameObject);
             Plugin.Logger.LogInfo($"selftest: started={player != null} node={player?.CurrentNodeID}");
         }
         catch (Exception e) { _done = true; Plugin.Logger.LogError(e); }

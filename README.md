@@ -10,6 +10,7 @@ Status: work in progress.
 - `tools/placeholder.py`: makes a quick CPU-only clip with Kokoro
 - `tools/headless_test.sh`: muted, windowless playback check
 - `tools/api.py`: prints signatures from the BepInEx interop assemblies
+- `play.cmd`: starts the voiced game (Steam must be running)
 - `plugin/PentimentVoice`: BepInEx 6 (IL2CPP) plugin that plays
   `voices/lines/<conversation>/<node>.ogg` when a dialogue line appears
 

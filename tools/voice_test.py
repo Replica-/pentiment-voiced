@@ -27,7 +27,12 @@ VOICES = {
                 "gentle southern German accent, quiet natural delivery.",
     "farm_wife": "A woman in her forties, sturdy and forthright, slightly low voice, "
                  "rural southern German accent, brisk natural delivery.",
+    "ferenc": "A learned monk in his fifties, grave, courteous and weary, dark low voice, "
+              "slight Hungarian accent, measured and sorrowful natural delivery.",
 }
+FERENC = ["Ah, Andreas. What an awful time. Awful time.",
+          "A baron, murdered at Kiersau! These are dark days indeed.",
+          "You can't believe Brother Piero would kill the baron. It's not in his nature."]
 LINES = [
     "You had better come inside before the rain does.",
     "I never said he was a good man. I said he was a careful one.",
@@ -56,8 +61,9 @@ def main(stage):
             sf.write(ref, wavs[0], sr)
         else:
             prompt = model.create_voice_clone_prompt(ref_audio=str(ref), ref_text=REF_TEXT)
+            lines = FERENC if name == "ferenc" else LINES
             wavs, sr = model.generate_voice_clone(
-                text=LINES, language=["English"] * len(LINES), voice_clone_prompt=prompt)
+                text=lines, language=["English"] * len(lines), voice_clone_prompt=prompt)
             for i, wav in enumerate(wavs):
                 sf.write(OUT / f"{name}_{i}.wav", wav, sr)
         audio = sum(len(w) for w in wavs) / sr
