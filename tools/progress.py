@@ -21,7 +21,7 @@ _lines = []
 def spoken(raw):
     """Text to say, or None when the line is only a stage direction."""
     text = raw.split("<dt>")[0]
-    text = re.sub(r"<[^>]*>|\[[^\]]*\]", "", text)
+    text = re.sub(r"<[^>]*>|\[[^\]]*\]|\*[^*]+\*", "", text)  # tags, [stage directions], *sounds*
     text = re.sub(r"\s+", " ", text).strip()
     return text if re.search(r"\w", text) else None
 

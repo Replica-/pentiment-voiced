@@ -6,6 +6,7 @@ interrupted run can simply be started again.
 """
 import argparse
 import json
+import os
 import re
 import time
 from dataclasses import replace
@@ -97,7 +98,9 @@ def voicedness(wav, sr):
 def finish(wav, sr, quiet):
     """Trim silence at both ends and even out the loudness."""
     wav = np.asarray(wav, dtype=np.float32)
-    loud = np.flatnonzero(np.abs(wav) > 0.01)
+    # Whispers start and end very softly, so judge silence by the clip's own loudness.
+    level = min(0.01, 0.03 * float(np.abs(wav).max())) if quiet else 0.01
+    loud = np.flatnonzero(np.abs(wav) > max(level, 1e-4))
     if len(loud) == 0:
         return None
     pad = int(0.08 * sr)
@@ -107,7 +110,16 @@ def finish(wav, sr, quiet):
     return wav * min(gain, 0.95 / float(np.abs(wav).max()))
 
 
-def main():
+def room():
+    """Free and total graphics memory. VOICE_SHARE=1 counts what idle programs hold as free: Windows moves it aside."""
+    free, total = torch.cuda.mem_get_info()
+    return (max(free, total - 3.2e9) if os.environ.get("VOICE_SHARE") == "1" else free), total
+
+
+MODEL = None  # kept between conversations: loading takes minutes on a busy disk
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("conv")
     ap.add_argument("--limit", type=int, default=0)
@@ -116,7 +128,7 @@ def main():
     ap.add_argument("--cpu", action="store_true", help="slow, but leaves the GPU alone")
     ap.add_argument("--tries", type=int, default=4, help="tries per identity for whispered lines")
     ap.add_argument("--out", help="write clips to this folder instead of the game's voices")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     only = {int(n) for n in a.nodes.split(",")} if a.nodes else None
 
     out = Path(a.out) if a.out else ROOT / "voices/lines" / a.conv
@@ -136,21 +148,26 @@ def main():
         assert (ROOT / f"voices/cast/{name}.wav").exists(), f"no cast voice for {name}"
     if not todo:
         return
+    global MODEL, STATUS
 
-    if a.cpu:
-        torch.set_num_threads(8)
-    else:
-        free, total = torch.cuda.mem_get_info()
-        if free < MIN_FREE_GB * 1e9:
-            raise SystemExit(f"GPU busy: only {free / 1e9:.1f} GB of graphics memory is free and {MIN_FREE_GB} GB is "
-                             "needed. Close games and other programs that use the graphics card, then try again.")
-        # Fail with an out-of-memory error rather than spill into slow system RAM.
-        torch.cuda.set_per_process_memory_fraction((free - 0.6e9) / total)
-    from qwen_tts import Qwen3TTSModel
-    model = Qwen3TTSModel.from_pretrained(str(ROOT / "models/base"), device_map="cpu" if a.cpu else "cuda:0",
-                                          dtype=torch.float32 if a.cpu else torch.bfloat16, attn_implementation="sdpa")
+    if MODEL is None:
+        if a.cpu:
+            torch.set_num_threads(8)
+        else:
+            free, total = room()
+            if free < MIN_FREE_GB * 1e9:
+                raise SystemExit(f"GPU busy: only {free / 1e9:.1f} GB of graphics memory is free and {MIN_FREE_GB} GB is "
+                                 "needed. Close games and other programs that use the graphics card, then try again.")
+            # Fail with an out-of-memory error rather than spill into slow system RAM.
+            torch.cuda.set_per_process_memory_fraction((free - 0.6e9) / total)
+        from qwen_tts import Qwen3TTSModel
+        model = Qwen3TTSModel.from_pretrained(str(ROOT / "models/base"), device_map="cpu" if a.cpu else "cuda:0",
+                                              dtype=torch.bfloat16, attn_implementation="sdpa")
+        if a.cpu:
+            model.model.to(torch.float32)  # converting while loading crashes on Windows
+        MODEL = model
+    model = MODEL
     out.mkdir(parents=True, exist_ok=True)
-    global STATUS
     STATUS = f"Making voices now: {a.conv.split('/')[-1].replace('_', ' ')}"
     update(STATUS)
     start, audio, done = time.time(), 0.0, 0

@@ -4,6 +4,7 @@ Designs several takes from the character's own description and keeps the best on
 voices/cast/moods/<name>/: the highest pitched for angry, the lowest for sad, the least
 voiced for a whisper. Existing takes are kept.
 """
+import os
 import re
 import sys
 
@@ -16,7 +17,7 @@ from emotion import MOODS, load
 from generate import ROOT
 from voice_test import VOICES
 
-TAKES = 6
+TAKES = 3 if os.environ.get("VOICE_CPU") == "1" else 6
 
 
 def describe(name, how):

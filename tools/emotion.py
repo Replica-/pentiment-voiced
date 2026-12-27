@@ -7,6 +7,7 @@ clone   keeps the take that sounds most like the neutral voice, then voices samp
 Everything goes to voices/test/emotion; the cast and the scene are not touched.
 """
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -15,7 +16,7 @@ import numpy as np
 import soundfile as sf
 import torch
 
-from generate import ROOT, finish, spoken
+from generate import ROOT, finish, room, spoken
 from voice_test import VOICES
 
 OUT = ROOT / "voices/test/emotion"
@@ -34,13 +35,21 @@ SAMPLES = {"angry": [131, 107], "sad": [289, 3], "whisper": [43, 41]}
 
 
 def load(name, need):
-    free, total = torch.cuda.mem_get_info()
-    if free < need * 1e9:
-        raise SystemExit(f"GPU busy: only {free / 1e9:.1f} GB free")
-    torch.cuda.set_per_process_memory_fraction((free - 0.6e9) / total)
+    """Load a voice model. VOICE_CPU=1 uses the processor: slower, but leaves the graphics card alone."""
     from qwen_tts import Qwen3TTSModel
-    return Qwen3TTSModel.from_pretrained(str(ROOT / "models" / name), device_map="cuda:0",
-                                         dtype=torch.bfloat16, attn_implementation="sdpa")
+    cpu = os.environ.get("VOICE_CPU") == "1"
+    if cpu:
+        torch.set_num_threads(8)
+    else:
+        free, total = room()
+        if free < need * 1e9:
+            raise SystemExit(f"GPU busy: only {free / 1e9:.1f} GB free")
+        torch.cuda.set_per_process_memory_fraction((free - 0.6e9) / total)
+    model = Qwen3TTSModel.from_pretrained(str(ROOT / "models" / name), device_map="cpu" if cpu else "cuda:0",
+                                          dtype=torch.bfloat16, attn_implementation="sdpa")
+    if cpu:
+        model.model.to(torch.float32)  # converting while loading crashes on Windows
+    return model
 
 
 def design():

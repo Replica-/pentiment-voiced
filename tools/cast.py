@@ -2,6 +2,7 @@
 import soundfile as sf
 import torch
 
+from cast_act1 import ACT1
 from emotion import load
 from generate import ROOT
 
@@ -33,9 +34,8 @@ CAST = {
         "soft southern German accent, natural conversational delivery.",
         "I counted the baskets twice, and there is still one missing. Do you think the wind could have carried it off?"),
     "Claus": (
-        "A cheerful printer in his mid thirties, friendly medium tenor voice, energetic and enthusiastic, "
-        "gentle southern German accent, quick natural delivery.",
-        "Look at this page, the ink is still wet! Give me two more days and a dry room, and I will have the whole lot finished."),
+        "A printer in his mid thirties, relaxed medium low baritone voice, friendly, confident and practical, gentle southern German accent, easygoing natural delivery.",
+        "Look at this page, the ink is still wet. Give me two more days and a dry room, and I will have the whole lot finished."),
     "Big Jorg": (
         "A big strong farmhand in his late twenties, deep rounded easygoing voice, simple, kind and slow to speak, "
         "rural southern German accent, relaxed natural delivery.",
@@ -53,8 +53,7 @@ CAST = {
         "formal southern German accent, clipped commanding delivery.",
         "This matter is closed. You will return to your duties at once, and I expect to hear nothing further about it."),
     "Thomas": (
-        "A village priest in his late forties, mild and gentle tenor voice, pious, polite and slightly anxious, "
-        "southern German accent, soft careful delivery.",
+        "A village priest in his late forties, mild low baritone voice, pious, polite and thoughtful, southern German accent, soft slow delivery.",
         "Peace be with this house. I only came to ask after your mother, and to bring her a little honey from the garden."),
     "Piero": (
         "A kind elderly Italian monk in his seventies, warm, soft and slightly hoarse voice, wise and affectionate, "
@@ -85,13 +84,11 @@ CAST = {
         "polite southern German accent, quiet even delivery.",
         "The horses are ready, and your cloak has been brushed. Shall I have the trunk carried down before breakfast?"),
     "Veronica": (
-        "A gentle farm girl of seventeen, soft high young voice, dreamy and a little timid, "
-        "rural southern German accent, natural conversational delivery.",
+        "A gentle farm girl of eighteen, soft medium pitched young female voice, dreamy, quiet and calm, rural southern German accent, slow natural delivery.",
         "There was a heron by the river this morning. I stood so still that it walked right past me, as if I were a tree."),
     "Martin": (
-        "A sulky farm boy of nineteen, thin nasal young male voice, lazy, resentful and boastful, "
-        "rural southern German accent, whining natural delivery.",
-        "I already did my share, all right? Go and ask somebody else. I have been out here since before the sun came up."),
+        "A sulky young farmer of twenty, flat low young male voice, lazy, resentful and bored, rural southern German accent, mumbling slow delivery.",
+        "I already did my share, all right. Go and ask somebody else. I have been out here since before the sun came up."),
     "Heddy": (
         "A worn out, loud farm wife in her forties, strong rough female voice, bossy but caring, "
         "rural southern German accent, brisk scolding delivery.",
@@ -102,6 +99,7 @@ CAST = {
         "Boil the water first, then add the herbs. Patience is most of medicine, and the rest is keeping one's hands clean."),
 }
 
+CAST.update(ACT1)
 BATCH = 4
 
 if __name__ == "__main__":
