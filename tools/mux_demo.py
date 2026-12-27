@@ -20,7 +20,10 @@ cmd = ["ffmpeg", "-v", "error", "-y", "-i", str(D / "raw.mkv")]
 for _, f in clips:
     cmd += ["-i", f]
 graph = [f"[0:v]fps=30:start_time=0,trim={start / 1000}:{end / 1000},setpts=PTS-STARTPTS[v]"]
-graph += [f"[{i}:a]aresample=48000,adelay={ms - start}:all=1[a{i}]" for i, (ms, _) in enumerate(clips, 1)]
+# A new line always cuts off the one before it, as in the game.
+stops = [ms for ms, _ in clips[1:]] + [10 ** 9]
+graph += [f"[{i}:a]atrim=0:{(stop - ms) / 1000},aresample=48000,adelay={ms - start}:all=1[a{i}]"
+          for i, ((ms, _), stop) in enumerate(zip(clips, stops), 1)]
 graph.append("".join(f"[a{i}]" for i in range(1, len(clips) + 1)) + f"amix={len(clips)}:normalize=0[a]")
 cmd += ["-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-crf", "21",
         "-preset", "fast", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(D / "scene.mp4")]

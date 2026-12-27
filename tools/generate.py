@@ -27,6 +27,36 @@ def spoken(raw):
     return text if re.search(r"\w", text) else None
 
 
+# "Hehe", "ha ha", "heh heh heh" and so on. "Huh" and a single "heh" are words, not laughs.
+LAUGH = re.compile(r"\b(?:(?:a?ha|he|hee|heh|hah)(?:(?:[ ,]+|-)?(?:ha|he|hee|heh|hah))+h?)\b[.!,]*", re.I)
+
+
+def pieces(text):
+    """Split a line into ("say", words) and ("laugh", written syllables)."""
+    out, at = [], 0
+    for m in [*LAUGH.finditer(text), None]:
+        words = text[at:m.start() if m else len(text)].strip()
+        if re.search(r"\w", words):
+            out.append(("say", re.sub(r"[,;]$", ".", words)))
+        if m:
+            out.append(("laugh", len(re.findall(r"h[ae]", m[0], re.I))))
+            at = m.end()
+    return out
+
+
+def splice(parts, voiced, laughs, sr, node):
+    """Join spoken parts with recorded laughs: longer written laughs get longer recordings."""
+    by_length = sorted(laughs, key=len)
+    short = [w for w in by_length if len(w) < 2 * sr] or by_length[:1]
+    out, gap = [], np.zeros(int(0.1 * sr), np.float32)
+    for kind, value in parts:
+        if kind == "say":
+            out += [finish(voiced.pop(0), sr, False), gap]
+        else:
+            out += [short[node % len(short)] if value <= 3 else by_length[-1], gap]
+    return np.concatenate(out[:-1])
+
+
 def finish(wav, sr, quiet):
     """Trim silence at both ends and even out the loudness."""
     wav = np.asarray(wav, dtype=np.float32)
@@ -81,8 +111,22 @@ def main():
     start, audio, done = time.time(), 0.0, 0
     for name, rows in todo.items():
         cast = ROOT / "voices/cast" / name
+        bank = [sf.read(f, dtype="float32")[0] for f in sorted((ROOT / "voices/cast/laughs" / name).glob("*.wav"))]
         prompt = model.create_voice_clone_prompt(
             ref_audio=f"{cast}.wav", ref_text=Path(f"{cast}.txt").read_text(encoding="utf-8").strip())
+        laughing = [r for r in rows if bank and LAUGH.search(r[1])]
+        rows = [r for r in rows if r not in laughing]
+        for node, text, _ in laughing:
+            parts = pieces(text)
+            say = [v for k, v in parts if k == "say"]
+            wavs, sr = model.generate_voice_clone(
+                text=say, language=["English"] * len(say), voice_clone_prompt=prompt * len(say),
+                max_new_tokens=int((max(map(len, say)) / 7 + 4) * FRAMES_PER_SEC)) if say else ([], 24000)
+            sf.write(out / f"{node}.ogg", splice(parts, list(wavs), bank, sr, node), sr, format="OGG", subtype="VORBIS")
+            print(f"{name} {node}: laugh added", flush=True)
+            done += 1
+        if not bank and any(LAUGH.search(r[1]) for r in rows):
+            print(f"warning: {name} laughs in this scene but has no recorded laughs", flush=True)
         rows.sort(key=lambda r: len(r[1]))  # similar lengths batch well
         if a.limit:
             rows = rows[len(rows) // 2:][:a.limit]

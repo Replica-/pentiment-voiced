@@ -9,6 +9,8 @@ Status: work in progress.
 - `tools/voice_test.py`: designs character voices and clones them over lines with Qwen3-TTS 1.7B
 - `tools/generate.py`: voices a whole conversation in batches (resumable)
 - `tools/verify.py`: transcribes the clips and flags any that do not match the script
+- `tools/cast.py`: makes a reference voice for each character from a description
+- `tools/laughs.py`: records real laughs in a character's voice
 - `tools/demo.sh`, `tools/mux_demo.py`: walk a conversation unattended and record it with its voices
 - `tools/placeholder.py`: makes a quick CPU-only clip with Kokoro
 - `tools/headless_test.sh`: muted, windowless playback check
@@ -23,3 +25,12 @@ Status: work in progress.
 
 **Careful:** never run `git clean -x` or a recursive delete on `game/`. It
 contains a junction into the Steam install.
+
+## Voicing rules
+
+- **Written laughs are laughed, never read out.** "Hehe", "ha ha", "heh heh" and the like (about 500 in
+  the script) are replaced with recorded laughs in that character's own voice. `tools/generate.py` finds
+  them and splices in a laugh from `voices/cast/laughs/<name>/`; it warns if the character has none yet.
+  `tools/laughs.py` makes them (it is set up for Saint Grobian; change `NAME` for others). Stammers such
+  as "he- he" and single words like "huh" or "heh" are left as speech.
+- **Replies are spoken while you point at them**, not after you pick them (`SpeakRepliesOnHover`).
