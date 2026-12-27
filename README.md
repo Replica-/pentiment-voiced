@@ -7,6 +7,9 @@ Status: work in progress.
 
 - `tools/extract.py`: reads the dialogue, speakers and emotions from the install into `data/`
 - `tools/voice_test.py`: designs character voices and clones them over lines with Qwen3-TTS 1.7B
+- `tools/generate.py`: voices a whole conversation in batches (resumable)
+- `tools/verify.py`: transcribes the clips and flags any that do not match the script
+- `tools/demo.sh`, `tools/mux_demo.py`: walk a conversation unattended and record it with its voices
 - `tools/placeholder.py`: makes a quick CPU-only clip with Kokoro
 - `tools/headless_test.sh`: muted, windowless playback check
 - `tools/api.py`: prints signatures from the BepInEx interop assemblies

@@ -1,4 +1,4 @@
-"""Transcribe a conversation's clips on the CPU and flag mismatches.
+"""Transcribe a conversation's clips and flag mismatches (GPU if it has room).
 
 Usage: verify.py <conversation key> [--redo]
 --redo moves flagged clips to voices/rejected so generate.py makes them again.
@@ -26,7 +26,9 @@ def main():
     torch.set_num_threads(6)
     path = str(ROOT / "models/whisper-base.en")
     proc = WhisperProcessor.from_pretrained(path)
-    model = WhisperForConditionalGeneration.from_pretrained(path)
+    gpu = torch.cuda.is_available() and torch.cuda.mem_get_info()[0] > 2.5e9
+    device = "cuda" if gpu else "cpu"
+    model = WhisperForConditionalGeneration.from_pretrained(path).to(device)
     rows, missing = [], []
     for r in map(json.loads, open(ROOT / "data/lines.jsonl", encoding="utf-8")):
         text = spoken(r["raw"]) if r["conv"] == conv else None
@@ -41,7 +43,7 @@ def main():
             wav, sr = sf.read(f, dtype="float32")
             seconds += len(wav) / sr
             wavs.append(librosa.resample(wav, orig_sr=sr, target_sr=16000))
-        feats = proc(wavs, sampling_rate=16000, return_tensors="pt").input_features
+        feats = proc(wavs, sampling_rate=16000, return_tensors="pt").input_features.to(device)
         with torch.inference_mode():
             heard = proc.batch_decode(model.generate(feats, max_new_tokens=120), skip_special_tokens=True)
         for (node, name, text, f), h, wav in zip(part, heard, wavs):

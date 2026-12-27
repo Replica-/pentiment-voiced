@@ -126,7 +126,7 @@ public class VoicePlayer : MonoBehaviour
             _clip = AudioClip.Create(Path.GetFileName(file), samples.Length / channels, channels, rate, false);
             _clip.SetData(samples, 0);
             _source.clip = _clip;
-            _source.volume = SelfTest.Active ? 0f : Mathf.Clamp01(Plugin.Volume.Value);
+            _source.volume = Application.isBatchMode ? 0f : Mathf.Clamp01(Plugin.Volume.Value);
             _source.Play();
             if (Plugin.LogNodes.Value)
                 Plugin.Logger.LogInfo($"playing at={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} {file} length={_clip.length:0.00}s isPlaying={_source.isPlaying}");
