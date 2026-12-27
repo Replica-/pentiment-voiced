@@ -8,6 +8,7 @@ import argparse
 import json
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -57,6 +58,28 @@ def splice(parts, voiced, laughs, sr, node):
     return np.concatenate(out[:-1])
 
 
+def mood_of(row):
+    """Mood from the game's own tags. Whispers win; shaking text is shouted or trembling with rage."""
+    if "<whisper>" in row["raw"]:
+        return "whisper"
+    if row["emotion"] == "Angry" or "<shake>" in row["raw"]:
+        return "angry"
+    return "sad" if row["emotion"] == "Sad" else None
+
+
+def pitch(wav, sr):
+    """Median pitch of the voiced parts, or 0."""
+    import librosa
+    f0, voiced, _ = librosa.pyin(np.asarray(wav, np.float32), fmin=60, fmax=450, sr=sr, frame_length=2048, hop_length=512)
+    return float(np.median(f0[voiced])) if voiced.sum() > 5 else 0.0
+
+
+def angriest(tries, sr, calm):
+    """The model often reads angry lines calmly, so keep the try nearest twice the calm pitch."""
+    pitches = [pitch(t, sr) for t in tries]
+    return min(range(len(tries)), key=lambda i: abs(pitches[i] - 2 * calm)), pitches
+
+
 def finish(wav, sr, quiet):
     """Trim silence at both ends and even out the loudness."""
     wav = np.asarray(wav, dtype=np.float32)
@@ -89,7 +112,7 @@ def main():
         if text is None:
             silent += 1
         elif not (out / f"{r['node']}.ogg").exists():
-            todo.setdefault(r["name"], []).append((r["node"], text, "<whisper>" in r["raw"]))
+            todo.setdefault(r["name"], []).append((r["node"], text, mood_of(r)))
     print({k: len(v) for k, v in todo.items()}, "to do;", silent, "stage directions skipped", flush=True)
     for name in todo:
         assert (ROOT / f"voices/cast/{name}.wav").exists(), f"no cast voice for {name}"
@@ -112,55 +135,89 @@ def main():
     for name, rows in todo.items():
         cast = ROOT / "voices/cast" / name
         bank = [sf.read(f, dtype="float32")[0] for f in sorted((ROOT / "voices/cast/laughs" / name).glob("*.wav"))]
-        prompt = model.create_voice_clone_prompt(
+        normal = model.create_voice_clone_prompt(
             ref_audio=f"{cast}.wav", ref_text=Path(f"{cast}.txt").read_text(encoding="utf-8").strip())
-        laughing = [r for r in rows if bank and LAUGH.search(r[1])]
-        rows = [r for r in rows if r not in laughing]
-        for node, text, _ in laughing:
-            parts = pieces(text)
-            say = [v for k, v in parts if k == "say"]
-            wavs, sr = model.generate_voice_clone(
-                text=say, language=["English"] * len(say), voice_clone_prompt=prompt * len(say),
-                max_new_tokens=int((max(map(len, say)) / 7 + 4) * FRAMES_PER_SEC)) if say else ([], 24000)
-            sf.write(out / f"{node}.ogg", splice(parts, list(wavs), bank, sr, node), sr, format="OGG", subtype="VORBIS")
-            print(f"{name} {node}: laugh added", flush=True)
-            done += 1
-        if not bank and any(LAUGH.search(r[1]) for r in rows):
-            print(f"warning: {name} laughs in this scene but has no recorded laughs", flush=True)
-        rows.sort(key=lambda r: len(r[1]))  # similar lengths batch well
-        if a.limit:
-            rows = rows[len(rows) // 2:][:a.limit]
-        size, i = a.batch, 0
-        while i < len(rows):
-            part = rows[i:i + size]
-            longest = max(len(t) for _, t, _ in part)
-            try:
-                wavs, sr = model.generate_voice_clone(
-                    text=[t for _, t, _ in part], language=["English"] * len(part),
-                    voice_clone_prompt=prompt,
-                    max_new_tokens=int((longest / 7 + 4) * FRAMES_PER_SEC))
-            except torch.cuda.OutOfMemoryError:
-                torch.cuda.empty_cache()
-                if size == 1:
-                    raise
-                size = max(1, size // 2)
-                print("out of memory, batch size now", size, flush=True)
+        # Mood takes lend their delivery; the speaker identity stays that of the normal voice.
+        groups = {}
+        for r in rows:
+            take = ROOT / "voices/cast/moods" / name / f"{r[2]}.wav"
+            groups.setdefault(take if r[2] and take.exists() else None, []).append(r)
+        for take, group in groups.items():
+            prompt = normal
+            if take:
+                item = model.create_voice_clone_prompt(
+                    ref_audio=str(take), ref_text=take.with_suffix(".txt").read_text(encoding="utf-8").strip())[0]
+                prompt = [replace(item, ref_spk_embedding=normal[0].ref_spk_embedding)]
+            if take and take.stem == "angry":
+                calm = pitch(*sf.read(f"{cast}.wav", dtype="float32"))
+                done += shout(model, out, name, group, prompt, calm)
                 continue
-            for (node, _, quiet), wav in zip(part, wavs):
-                wav = finish(wav, sr, quiet)
-                if wav is None:
-                    print("silent output, skipped:", node, flush=True)
-                    continue
-                tmp = out / f"{node}.tmp"
-                sf.write(tmp, wav, sr, format="OGG", subtype="VORBIS")
-                tmp.replace(out / f"{node}.ogg")
-                audio += len(wav) / sr
-                done += 1
-            i += len(part)
-            took = time.time() - start
-            print(f"{name} {i}/{len(rows)}: {audio:.0f}s audio in {took:.0f}s "
-                  f"({took / max(audio, 0.1):.2f}x), peak {torch.cuda.max_memory_reserved() / 1e9:.1f} GB", flush=True)
+            done, audio = voice(model, a, out, name, group, prompt, bank, start, done, audio)
     print(f"finished: {done} clips")
+
+
+def shout(model, out, name, rows, prompt, calm, tries=6):
+    for node, text, _ in rows:
+        wavs, sr = model.generate_voice_clone(
+            text=[text] * tries, language=["English"] * tries, voice_clone_prompt=prompt * tries,
+            max_new_tokens=int((len(text) / 7 + 4) * FRAMES_PER_SEC))
+        wavs = [w for w in (finish(w, sr, False) for w in wavs) if w is not None]
+        best, pitches = angriest(wavs, sr, calm)
+        sf.write(out / f"{node}.tmp", wavs[best], sr, format="OGG", subtype="VORBIS")
+        (out / f"{node}.tmp").replace(out / f"{node}.ogg")
+        print(f"{name} {node}: angry, tries {[round(p) for p in pitches]} Hz -> {pitches[best]:.0f}"
+              + ("" if pitches[best] > 1.5 * calm else "  STILL CALM"), flush=True)
+    return len(rows)
+
+
+def voice(model, a, out, name, rows, prompt, bank, start, done, audio):
+    laughing = [r for r in rows if bank and LAUGH.search(r[1])]
+    rows = [r for r in rows if r not in laughing]
+    for node, text, _ in laughing:
+        parts = pieces(text)
+        say = [v for k, v in parts if k == "say"]
+        wavs, sr = model.generate_voice_clone(
+            text=say, language=["English"] * len(say), voice_clone_prompt=prompt * len(say),
+            max_new_tokens=int((max(map(len, say)) / 7 + 4) * FRAMES_PER_SEC)) if say else ([], 24000)
+        sf.write(out / f"{node}.ogg", splice(parts, list(wavs), bank, sr, node), sr, format="OGG", subtype="VORBIS")
+        print(f"{name} {node}: laugh added", flush=True)
+        done += 1
+    if not bank and any(LAUGH.search(r[1]) for r in rows):
+        print(f"warning: {name} laughs in this scene but has no recorded laughs", flush=True)
+    rows.sort(key=lambda r: len(r[1]))  # similar lengths batch well
+    if a.limit:
+        rows = rows[len(rows) // 2:][:a.limit]
+    size, i = a.batch, 0
+    while i < len(rows):
+        part = rows[i:i + size]
+        longest = max(len(t) for _, t, _ in part)
+        try:
+            wavs, sr = model.generate_voice_clone(
+                text=[t for _, t, _ in part], language=["English"] * len(part),
+                voice_clone_prompt=prompt,
+                max_new_tokens=int((longest / 7 + 4) * FRAMES_PER_SEC))
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+            if size == 1:
+                raise
+            size = max(1, size // 2)
+            print("out of memory, batch size now", size, flush=True)
+            continue
+        for (node, _, mood), wav in zip(part, wavs):
+            wav = finish(wav, sr, mood == "whisper")
+            if wav is None:
+                print("silent output, skipped:", node, flush=True)
+                continue
+            tmp = out / f"{node}.tmp"
+            sf.write(tmp, wav, sr, format="OGG", subtype="VORBIS")
+            tmp.replace(out / f"{node}.ogg")
+            audio += len(wav) / sr
+            done += 1
+        i += len(part)
+        took = time.time() - start
+        print(f"{name} {i}/{len(rows)}: {audio:.0f}s audio in {took:.0f}s "
+              f"({took / max(audio, 0.1):.2f}x), peak {torch.cuda.max_memory_reserved() / 1e9:.1f} GB", flush=True)
+    return done, audio
 
 
 if __name__ == "__main__":
