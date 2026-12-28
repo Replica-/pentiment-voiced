@@ -26,6 +26,8 @@
     <Reference Include="$(Game)BepInEx\interop\UnityEngine.CoreModule.dll" Private="false" />
     <Reference Include="$(Game)BepInEx\interop\UnityEngine.AudioModule.dll" Private="false" />
     <Reference Include="$(Game)BepInEx\interop\UnityEngine.ScreenCaptureModule.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\UnityEngine.UI.dll" Private="false" />
+    <Reference Include="$(Game)BepInEx\interop\Unity.TextMeshPro.dll" Private="false" />
   </ItemGroup>
   <Target Name="Deploy" AfterTargets="Build">
     <Copy SourceFiles="$(OutDir)PentimentVoice.dll;$(OutDir)NVorbis.dll" DestinationFolder="$(Game)BepInEx\plugins\PentimentVoice" />

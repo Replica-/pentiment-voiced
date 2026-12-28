@@ -16,6 +16,7 @@ namespace PentimentVoice;
 [BepInPlugin("local.pentiment.voice", "Pentiment Voice", "0.1.0")]
 public class Plugin : BasePlugin
 {
+    internal static Plugin Instance;
     internal static ManualLogSource Logger;
     internal static ConfigEntry<float> Volume;
     internal static ConfigEntry<bool> VoicePlayer;
@@ -25,8 +26,11 @@ public class Plugin : BasePlugin
 
     public override void Load()
     {
+        Instance = this;
         Logger = Log;
-        Volume = Config.Bind("Audio", "Volume", 1.0f, "Voice volume, 0 to 1");
+        Config.SaveOnConfigSet = false;  // dragging the slider would write the file at every step
+        Volume = Config.Bind("Audio", "VoiceVolume", 0.8f,
+            "Voice volume, 0 to 1. Also a slider on the game's sound options page");
         VoicePlayer = Config.Bind("Audio", "VoicePlayerLines", true, "Also speak your own replies");
         SpeakOnHover = Config.Bind("Audio", "SpeakRepliesOnHover", true,
             "Speak a reply while you point at it, instead of after you pick it");
@@ -35,10 +39,15 @@ public class Plugin : BasePlugin
             "Folder with <conversation>/<node>.ogg, relative to the launch folder").Value;
         VoiceDir = Path.GetFullPath(Path.Combine(Paths.GameRootPath, dir));
 
+        Config.Save();
+
         AddComponent<VoicePlayer>();
         new Harmony("local.pentiment.voice").PatchAll(typeof(Hooks));
+        // On its own, so that a change to the options screen can never silence the voices.
+        try { new Harmony("local.pentiment.voice.options").PatchAll(typeof(VolumeSlider)); }
+        catch (Exception e) { Log.LogError($"no volume slider: {e}"); }
         if (SelfTest.Active) LogNodes.Value = true;
-        if (SelfTest.Active) new Harmony("local.pentiment.voice.test").PatchAll(typeof(NoSaves));
+        if (SelfTest.Active || OptionsTest.Active) new Harmony("local.pentiment.voice.test").PatchAll(typeof(NoSaves));
         Log.LogInfo($"Voices: {VoiceDir} (exists: {Directory.Exists(VoiceDir)})");
     }
 }
@@ -130,8 +139,17 @@ public class VoicePlayer : MonoBehaviour
             _playingReply = true;
             Play(_spokenReply);
         }
+        if (_source.isPlaying) _source.volume = Loudness;  // follows both sliders while speaking
+        if (_saveAt > 0f && Time.unscaledTime > _saveAt)
+        {
+            _saveAt = 0f;
+            Plugin.Instance.Config.Save();
+        }
+        try { TitleNote.Tick(); }
+        catch (Exception e) { Plugin.Logger.LogError(e); }
         SelfTest.Tick();
         Demo.Tick();
+        OptionsTest.Tick();
     }
 
     private static bool PointerOver(RectTransform area)
@@ -208,21 +226,75 @@ public class VoicePlayer : MonoBehaviour
 
     internal bool IsPlaying => _source.isPlaying;
 
+    /// <summary>The voices do not run through the game's mixer, so apply its master volume here.</summary>
+    private static float Loudness =>
+        Application.isBatchMode ? 0f : Mathf.Clamp01(Plugin.Volume.Value) * Mathf.Clamp01(GameOptions.MasterVolume);
+
+    private float _saveAt;
+
+    /// <summary>The slider moved: apply it at once, and say something so the player can hear the level.</summary>
+    internal void VolumeChanged()
+    {
+        _source.volume = Loudness;
+        _saveAt = Time.unscaledTime + 1f;
+        var sample = Path.Combine(Plugin.VoiceDir, "conversations", "act1", "act1_wojslav_arrival", "64.ogg");
+        if (!_source.isPlaying && File.Exists(sample)) Play(sample);
+    }
+
     private void Play(string file)
     {
         try
         {
             var (samples, channels, rate) = Decode(file);
             if (_clip != null) Destroy(_clip);
+            Amplify(samples, rate * channels);
             _clip = AudioClip.Create(Path.GetFileName(file), samples.Length / channels, channels, rate, false);
             _clip.SetData(samples, 0);
             _source.clip = _clip;
-            _source.volume = Application.isBatchMode ? 0f : Mathf.Clamp01(Plugin.Volume.Value);
+            _source.volume = Loudness;
             _source.Play();
             if (Plugin.LogNodes.Value)
                 Plugin.Logger.LogInfo($"playing at={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} {file} length={_clip.length:0.00}s isPlaying={_source.isPlaying}");
         }
         catch (Exception e) { Plugin.Logger.LogError($"{file}: {e}"); }
+    }
+
+    /// <summary>
+    /// Doubles the level, since the clips are made fairly quiet. Peaks that would go over the top are
+    /// turned down smoothly around the moment they happen instead of being cut off, which would crackle.
+    /// </summary>
+    internal static void Amplify(float[] samples, int perSecond, float gain = 2f, float top = 0.97f)
+    {
+        var step = Math.Max(1, perSecond / 200);  // 5 ms
+        var blocks = samples.Length / step + 2;
+        var need = new float[blocks];
+        for (var b = 0; b < blocks; b++)
+        {
+            var peak = 0f;
+            for (var i = b * step; i < Math.Min(samples.Length, (b + 1) * step); i++) peak = Math.Max(peak, Math.Abs(samples[i]));
+            need[b] = peak * gain > top ? top / peak : gain;
+        }
+        // Each block takes the lowest gain needed nearby, then the steps are smoothed out.
+        const int near = 6;
+        var low = new float[blocks];
+        for (var b = 0; b < blocks; b++)
+        {
+            low[b] = gain;
+            for (var k = Math.Max(0, b - near); k <= Math.Min(blocks - 1, b + near); k++) low[b] = Math.Min(low[b], need[k]);
+        }
+        var smooth = new float[blocks];
+        for (var b = 0; b < blocks; b++)
+        {
+            var sum = 0f;
+            for (var k = b - near + 1; k <= b + near - 1; k++) sum += low[Math.Clamp(k, 0, blocks - 1)];
+            smooth[b] = sum / (2 * near - 1);
+        }
+        for (var i = 0; i < samples.Length; i++)
+        {
+            var b = i / step;
+            var t = (i % step) / (float)step;
+            samples[i] *= smooth[b] + (smooth[b + 1] - smooth[b]) * t;
+        }
     }
 
     private static (float[], int, int) Decode(string file)

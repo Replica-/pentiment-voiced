@@ -108,7 +108,7 @@ Start Steam, then run `play.cmd`. Settings are in
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `Volume` | 1 | voice volume, 0 to 1 (the game's own sliders do not affect voices yet) |
+| `VoiceVolume` | 0.8 | voice volume, 0 to 1; the same as the Voice Volume slider under Options, Audio in the game. The game's Master Volume applies too |
 | `VoicePlayerLines` | true | speak your own replies too |
 | `SpeakRepliesOnHover` | true | speak a reply while you point at it, not after you pick it |
 | `VoiceFolder` | `../voices/lines` | where the clips are |
@@ -137,6 +137,7 @@ contains a junction into the Steam install.
 - `play.cmd`: starts the voiced game
 - `cast/`: the characters' voices, laughs and moods
 - `scenes.txt`: what the setup voices
+- `tools/options_test.sh`: checks the Voice Volume slider in the game, without a window
 - `tools/install_voices.py`: makes those lines, with a live bar for each act
 - `tools/voice_plain.py`, `tools/voice_special.py`: fast ordinary lines, then the ones that need care
 - `tools/judge.py`: picks the best of several tries by words, likeness, pitch, force and vocal tone
