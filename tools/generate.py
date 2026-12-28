@@ -20,6 +20,7 @@ from progress import ROOT, spoken, update
 
 FRAMES_PER_SEC = 12.5
 MIN_FREE_GB = 6.0
+SPLITS = 0  # times a batch did not fit on the card
 STATUS = None  # what the progress page says
 PARTS = {}  # node -> whispered_parts, for whispered lines
 
@@ -208,6 +209,8 @@ def speak(model, texts, prompts, limit):
         if len(texts) == 1:
             raise
     torch.cuda.empty_cache()  # outside the except block, or the failed try keeps its memory
+    global SPLITS
+    SPLITS += 1
     half = len(texts) // 2
     first, sr = speak(model, texts[:half], prompts[:half], limit)
     second, sr = speak(model, texts[half:], prompts[half:], limit)

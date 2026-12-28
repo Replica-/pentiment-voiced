@@ -5,6 +5,7 @@ voice_all.py: whispers, laughs, and angry or sad lines. Existing clips are skipp
 stopped and started again. Clips that come out far too long or short are tried again once.
 """
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -16,12 +17,39 @@ import generate as g
 from emotion import load
 from progress import ROOT, spoken, update
 
-BATCH, WINDOW = 8, 64
+BATCH = int(os.environ.get("VOICE_BATCH", 24))
+WINDOW = BATCH * 8
 
 
 def odd(seconds, text):
     """Speech runs at very roughly 14 letters a second; far outside that, something went wrong."""
     return seconds > len(text) / 6 + 2.5 or seconds < len(text) / 32
+
+
+def decode_in_parts(model):
+    """Speaking many lines at once is cheap; turning them all into sound at once does not fit on the card."""
+    tokenizer = model.model.speech_tokenizer
+    whole = tokenizer.decode
+
+    def decode(items, *args, **kwargs):
+        torch.cuda.empty_cache()
+        wavs, i, size = [], 0, 6
+        while i < len(items):
+            try:
+                got, sr = whole(items[i:i + size], *args, **kwargs)
+            except torch.cuda.OutOfMemoryError:
+                if size == 1:
+                    raise
+                got = None
+            if got is None:
+                torch.cuda.empty_cache()
+                size //= 2
+                continue
+            wavs += list(got)
+            i += size
+        return wavs, sr
+
+    tokenizer.decode = decode
 
 
 def main():
@@ -40,6 +68,7 @@ def main():
     if not todo:
         return
     model, prompts = load("base", 6.0), {}
+    decode_in_parts(model)
     start, audio, made, size, again = time.time(), 0.0, 0, BATCH, []
 
     def run(items):
@@ -72,14 +101,17 @@ def main():
         # Similar lengths batch well; small windows keep the scenes roughly in order.
         window = sorted(todo[w:w + WINDOW], key=lambda x: len(x[3]))
         for i in range(0, len(window), size):
+            t = time.time()
             run(window[i:i + size])
+            if w == 0:
+                print(f"  batch of {len(window[i:i + size])}: {time.time() - t:.0f}s", flush=True)
             update(f"Making voices now: {window[i][0].split('/')[-1].replace('_', ' ')}", 5)
         if again:
             run(list(again))
             again.clear()
         took = time.time() - start
         print(f"{time.strftime('%H:%M:%S')} {made}/{len(todo)}: {took / max(made, 1):.2f}s a line, "
-              f"{audio / took:.2f}x real time, peak {torch.cuda.max_memory_reserved() / 1e9:.1f} GB", flush=True)
+              f"{audio / took:.2f}x real time, batch {size}, split {g.SPLITS}, peak {torch.cuda.max_memory_reserved() / 1e9:.1f} GB", flush=True)
     update()
     print("plain lines done", flush=True)
 
