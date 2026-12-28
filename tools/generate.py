@@ -16,17 +16,13 @@ import numpy as np
 import soundfile as sf
 import torch
 
-from progress import ROOT, spoken, update
+from progress import LAUGH, ROOT, mood_of, spoken, update
 
 FRAMES_PER_SEC = 12.5
 MIN_FREE_GB = 6.0
 SPLITS = 0  # times a batch did not fit on the card
 STATUS = None  # what the progress page says
 PARTS = {}  # node -> whispered_parts, for whispered lines
-
-
-# "Hehe", "ha ha", "heh heh heh" and so on. "Huh" and a single "heh" are words, not laughs.
-LAUGH = re.compile(r"\b(?:(?:a?ha|he|hee|heh|hah)(?:(?:[ ,]+|-)?(?:ha|he|hee|heh|hah))+h?)\b[.!,]*", re.I)
 
 
 def pieces(text):
@@ -53,15 +49,6 @@ def splice(parts, voiced, laughs, sr, node):
         else:
             out += [short[node % len(short)] if value <= 3 else by_length[-1], gap]
     return np.concatenate(out[:-1])
-
-
-def mood_of(row):
-    """Mood from the game's own tags. Whispers win; shaking text is shouted or trembling with rage."""
-    if "<whisper>" in row["raw"]:
-        return "whisper"
-    if row["emotion"] == "Angry" or "<shake>" in row["raw"]:
-        return "angry"
-    return "sad" if row["emotion"] == "Sad" else None
 
 
 def pitch(wav, sr):

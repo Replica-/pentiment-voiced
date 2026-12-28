@@ -26,11 +26,33 @@ def spoken(raw):
     return text if re.search(r"\w", text) else None
 
 
+# "Hehe", "ha ha", "heh heh heh" and so on. "Huh" and a single "heh" are words, not laughs.
+LAUGH = re.compile(r"\b(?:(?:a?ha|he|hee|heh|hah)(?:(?:[ ,]+|-)?(?:ha|he|hee|heh|hah))+h?)\b[.!,]*", re.I)
+
+
+def mood_of(row):
+    """Mood from the game's own tags. Whispers win; shaking text is shouted or trembling with rage."""
+    if "<whisper>" in row["raw"]:
+        return "whisper"
+    if row["emotion"] == "Angry" or "<shake>" in row["raw"]:
+        return "angry"
+    return "sad" if row["emotion"] == "Sad" else None
+
+
+# Rough seconds a line for the slower kinds, whose best try is picked from several, until they can be timed.
+SLOW = {"angry": 10, "whisper": 15, "sad": 2, "laugh": 4}
+KINDS = {}  # (conversation, node) -> "angry", "whisper", "sad", "laugh" or None
+
+
 def script():
     """(conversation, node, character) of every line that can be spoken."""
     if not _lines:
         with open(ROOT / "data/lines.jsonl", encoding="utf-8") as f:
-            _lines.extend((r["conv"], r["node"], r["name"]) for r in map(json.loads, f) if spoken(r["raw"]))
+            for r in map(json.loads, f):
+                text = spoken(r["raw"])
+                if text:
+                    _lines.append((r["conv"], r["node"], r["name"]))
+                    KINDS[r["conv"], r["node"]] = mood_of(r) or ("laugh" if LAUGH.search(text) else None)
     return _lines
 
 
@@ -50,7 +72,42 @@ def count():
             table[key][1] += 1
         if done:
             stamps.append(done)
-    return acts, scenes, people, stamps
+    return acts, scenes, people, stamps, made
+
+
+def speed(stamps):
+    """Seconds a line lately, since the last pause; None unless lines are being made right now."""
+    now, run = time.time(), []
+    for s in sorted(stamps, reverse=True):
+        if now - s > 900 or (run[-1] if run else now) - s > 120:
+            break
+        run.append(s)
+    return (now - run[-1]) / len(run) if len(run) >= 48 else None
+
+
+def clock(seconds):
+    at = time.localtime(time.time() + seconds)
+    day = "" if at.tm_yday == time.localtime().tm_yday else time.strftime(" on %d %B", at)
+    return time.strftime("%H:%M", at) + day
+
+
+def finish_times(act, stamps, made, cast):
+    """When this act should be done, in words."""
+    left = [KINDS[c, n] for c, n, name in script() if c.split("/")[1] == act and (c, n) not in made and name in cast]
+    pace = speed(stamps)
+    if not left:
+        return "Every line that has a voice is done."
+    if not pace:
+        return "The finish time shows once lines have been coming through for a minute or two."
+    plain = left.count(None)
+    if not plain:
+        return f"Expected to finish at about {clock(len(left) * pace)}. {len(left):,} lines left."
+    slow = sum(SLOW[k] for k in left if k) + 1500 * (len(left) > plain)  # and time to record the moods themselves
+    text = f"{plain:,} ordinary lines left, done at about {clock(plain * pace)}."
+    if slow:
+        text += (f" Then {len(left) - plain:,} angry, sad, whispered and laughing lines, "
+                 f"so the whole act at very roughly {clock(plain * pace + slow)}.")
+    return text
 
 
 def time_left(stamps, todo):
@@ -80,7 +137,7 @@ STYLE = """:root{color-scheme:light dark;--bg:#f6f0e2;--ink:#2e2620;--soft:#7568
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,serif}
 main{max-width:760px;margin:0 auto;padding:32px 20px 48px}h1{font-size:22px;font-weight:normal;margin:0}
 h2{font-size:18px;font-weight:normal;margin:32px 0 8px}.total{font-size:56px;line-height:1.1;margin:8px 0 0}
-p{margin:4px 0 12px;color:var(--soft)}.status{color:var(--ink);margin-top:16px}
+p{margin:4px 0 12px;color:var(--soft)}.status{color:var(--ink);margin-top:16px}.eta{color:var(--ink);margin:2px 0 14px}
 .row{display:grid;grid-template-columns:minmax(0,1.3fr) 2fr 112px 56px;gap:12px;align-items:center;padding:4px 0}
 .name{overflow-wrap:anywhere}.num,.pct{text-align:right;font-variant-numeric:tabular-nums;color:var(--soft);font-size:14px}
 .bar{height:10px;background:var(--line);border-radius:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--fill)}
@@ -101,7 +158,7 @@ def update(status=None, every=0.0):
 
 
 def write(status):
-    acts, scenes, people, stamps = count()
+    acts, scenes, people, stamps, made = count()
     done, total = len(stamps), len(script())
     left = time_left(stamps, total - done)
     voiced = sorted((n for n in people if (ROOT / f"voices/cast/{n}.wav").exists()), key=lambda n: -people[n][1])
@@ -112,7 +169,10 @@ def write(status):
             f"<p>{done:,} of {total:,} lines voiced{', ' + left if left else ''}</p>", bar("Whole game", done, total, True),
             f"<p class=status>{html.escape(status or 'Not making voices right now.')}</p>",
             f"<p>Last line made at {when}. Page updated at {time.strftime('%H:%M:%S')}.</p>", "<h2>Acts</h2>"]
-    body += [bar(f"Act {a[3:]}" if a.startswith("act") else a, *acts[a]) for a in sorted(acts)]
+    for a in sorted(acts):
+        body.append(bar(f"Act {a[3:]}" if a.startswith("act") else a, *acts[a]))
+        if 0 < acts[a][0] < acts[a][1]:
+            body.append(f"<p class=eta>{html.escape(finish_times(a, stamps, made, set(voiced)))}</p>")
     body.append(f"<h2>Conversations</h2><p>{finished} of {len(scenes)} finished. These have been started:</p>")
     body += [bar(re.sub(r"^act\d/(act\d_|examinables/)?", lambda m: f"Act {m[0][3]}: ", s).replace("_", " "), *n) for s, n in started]
     body.append(f"<h2>Characters</h2><p>{len(voiced)} of {len(people)} have a voice:</p>")
