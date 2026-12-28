@@ -98,7 +98,7 @@ def main():
     SCENES.write_text("\n".join(keys) + "\n", encoding="utf-8")
     LOG.write_text("", encoding="utf-8")
     steps = [(["tools/voice_plain.py", str(SCENES)], "Making the ordinary lines."),
-             (["tools/voice_all.py", str(SCENES)], "Making the angry, sad, whispered and laughing lines. These are slower.")]
+             (["tools/voice_special.py", str(SCENES)], "Making the angry, sad, whispered and laughing lines. These are slower.")]
     for command, note in steps:
         failures = 0
         while True:

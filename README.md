@@ -3,8 +3,7 @@
 Adds generated voice lines to Pentiment (Steam, Windows) without changing the
 game's own files.
 
-**Status: work in progress.** Act 1 is being voiced now, with a voice for every
-character in it except baby Ursula. Acts 2 and 3 are still silent.
+**Status: work in progress.** Act 1 is fully voiced, except for baby Ursula. Acts 2 and 3 are still silent.
 
 **No game files, dialogue or finished lines are included.** You need your own
 copy of the game. The setup reads the dialogue from it and makes the voices on
@@ -139,8 +138,10 @@ contains a junction into the Steam install.
 - `cast/`: the characters' voices, laughs and moods
 - `scenes.txt`: what the setup voices
 - `tools/install_voices.py`: makes those lines, with a live bar for each act
-- `tools/voice_plain.py`, `tools/voice_all.py`: fast ordinary lines, then the ones that need care
+- `tools/voice_plain.py`, `tools/voice_special.py`: fast ordinary lines, then the ones that need care
+- `tools/judge.py`: picks the best of several tries by words, likeness, pitch, force and vocal tone
 - `tools/verify_all.py`: checks every clip of an act against the script
+- `tools/whispers.py`: turns a spoken mood recording into a real whisper
 - `tools/recast.py`, `tools/mood.py`: redo a voice that came out wrong, and give a voice its moods
 - `progress.cmd`, `tools/progress.py`: how much of the whole game has a voice, as a page that updates itself
 - `tools/extract.py`: reads dialogue, speakers and emotions from the install into `data/`

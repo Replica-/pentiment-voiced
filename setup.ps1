@@ -132,6 +132,12 @@ if (-not (Test-Path 'models\base\ready')) {
     Set-Content 'models\base\ready' 'ok'
 }
 
+if (-not (Test-Path 'models\whisper-base.en\ready')) {
+    Show-Step 'Speech checker, which picks the best tries (0.3 GB)'
+    Invoke-Tool 'Downloading the speech checker' "$here\.venv\Scripts\hf.exe" download openai/whisper-base.en model.safetensors config.json generation_config.json preprocessor_config.json tokenizer.json tokenizer_config.json vocab.json merges.txt normalizer.json added_tokens.json special_tokens_map.json --local-dir models/whisper-base.en
+    Set-Content 'models\whisper-base.en\ready' 'ok'
+}
+
 Show-Step 'Reading the dialogue from your copy of the game'
 Invoke-Tool 'Reading the dialogue' $python tools\extract.py "$GamePath\Pentiment_Data\StreamingAssets" data | Out-Null
 # Voices already chosen on this computer are kept.

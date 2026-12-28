@@ -99,6 +99,8 @@ def bank(take, name=NAME, model=None, kept=0):
     keep.mkdir(parents=True, exist_ok=True)
     texts = ["Ha ha ha ha ha!", "Heh heh heh heh!", "Heh, heh, heh, heh!", "Hah hah hah!"]
     for seed in range(20, 26):
+        if kept >= ENOUGH + 2:
+            break
         torch.manual_seed(seed)
         wavs, sr = model.generate_voice_clone(text=texts, language=["English"] * 4, max_new_tokens=60,
                                               voice_clone_prompt=[example] * 4)

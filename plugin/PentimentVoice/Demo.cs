@@ -10,7 +10,7 @@ namespace PentimentVoice;
 
 /// <summary>
 /// Unattended walk through one conversation, for screenshots and recordings.
-/// PENTIMENT_VOICE_DEMO=mapGuid|conversationGuid|startNode|preferred reply nodes (comma separated)|output folder|day,hour|character name
+/// PENTIMENT_VOICE_DEMO=mapGuid|conversationGuid|startNode|preferred reply nodes (comma separated)|output folder|day,hour|character names (comma separated)
 /// With "opening" as the map it plays the dream that opens a new game instead.
 /// </summary>
 internal static class Demo
@@ -159,7 +159,7 @@ internal static class Demo
         foreach (var o in Resources.FindObjectsOfTypeAll(Il2CppInterop.Runtime.Il2CppType.Of<Character>()))
         {
             var c = o.Cast<Character>();
-            if (!c.gameObject.scene.IsValid() || !c.gameObject.name.EndsWith("_" + name)) continue;
+            if (!c.gameObject.scene.IsValid() || !name.Split(',').Any(n => c.gameObject.name.EndsWith("_" + n))) continue;
             for (var t = c.transform; t != null; t = t.parent)
             {
                 Say($"wake {t.name} active={t.gameObject.activeSelf} at {t.position}");

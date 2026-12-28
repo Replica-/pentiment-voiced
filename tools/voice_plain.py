@@ -29,32 +29,6 @@ def odd(seconds, text):
     return seconds > len(text) / 6 + 2.5 or seconds < len(text) / 32
 
 
-def decode_in_parts(model):
-    """Speaking many lines at once is cheap; turning them all into sound at once does not fit on the card."""
-    tokenizer = model.model.speech_tokenizer
-    whole = tokenizer.decode
-
-    def decode(items, *args, **kwargs):
-        torch.cuda.empty_cache()
-        wavs, i, size = [], 0, 6
-        while i < len(items):
-            try:
-                got, sr = whole(items[i:i + size], *args, **kwargs)
-            except torch.cuda.OutOfMemoryError:
-                if size == 1:
-                    raise
-                got = None
-            if got is None:
-                torch.cuda.empty_cache()
-                size //= 2
-                continue
-            wavs += list(got)
-            i += size
-        return wavs, sr
-
-    tokenizer.decode = decode
-
-
 def main():
     keys = [k.strip() for k in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines() if k.strip() and not k.startswith("#")]
     by_conv = {}
@@ -71,7 +45,6 @@ def main():
     if not todo:
         return
     model, prompts = load("base", 6.0), {}
-    decode_in_parts(model)
     start, audio, made, size, again = time.time(), 0.0, 0, BATCH, []
 
     def run(items):

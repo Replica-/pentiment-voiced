@@ -3,6 +3,7 @@
 Runs on the processor, so voices can be made meanwhile. Results go to data/verified.jsonl; clips
 already checked are skipped unless they have changed. Prints the lines that look wrong.
 """
+import os
 import json
 import sys
 from difflib import SequenceMatcher
@@ -35,7 +36,7 @@ def main():
             todo.append((clip, r["name"], text, f))
     todo.sort(key=lambda x: len(x[2]))
     print(len(todo), "clips to check", flush=True)
-    torch.set_num_threads(6)
+    torch.set_num_threads(int(os.environ.get("OMP_NUM_THREADS", 6)))
     path = str(ROOT / "models/whisper-base.en")
     proc, model = WhisperProcessor.from_pretrained(path), WhisperForConditionalGeneration.from_pretrained(path)
     for i in range(0, len(todo), 16):

@@ -104,6 +104,32 @@ def room():
     return (max(free, total - 3.2e9) if os.environ.get("VOICE_SHARE") == "1" else free), total
 
 
+def decode_in_parts(model):
+    """Speaking many lines at once is cheap; turning them all into sound at once does not fit on the card."""
+    tokenizer = model.model.speech_tokenizer
+    whole = tokenizer.decode
+
+    def decode(items, *args, **kwargs):
+        torch.cuda.empty_cache()
+        wavs, i, size = [], 0, 6
+        while i < len(items):
+            try:
+                got, sr = whole(items[i:i + size], *args, **kwargs)
+            except torch.cuda.OutOfMemoryError:
+                if size == 1:
+                    raise
+                got = None
+            if got is None:
+                torch.cuda.empty_cache()
+                size //= 2
+                continue
+            wavs += list(got)
+            i += size
+        return wavs, sr
+
+    tokenizer.decode = decode
+
+
 def load(name, need):
     """Load a voice model. VOICE_CPU=1 uses the processor: slower, but leaves the graphics card alone."""
     from qwen_tts import Qwen3TTSModel
@@ -119,6 +145,7 @@ def load(name, need):
                                           dtype=torch.bfloat16, attn_implementation="sdpa")
     if cpu:
         model.model.to(torch.float32)  # converting while loading crashes on Windows
+    decode_in_parts(model)
     return model
 
 

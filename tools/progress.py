@@ -42,6 +42,7 @@ def mood_of(row):
 # Rough seconds a line for the slower kinds, whose best try is picked from several, until they can be timed.
 SLOW = {"angry": 10, "whisper": 15, "sad": 2, "laugh": 4}
 KINDS = {}  # (conversation, node) -> "angry", "whisper", "sad", "laugh" or None
+NEEDS = set()  # (act, kind, character) of every mood or laugh recording the lines call for
 
 
 def script():
@@ -53,6 +54,9 @@ def script():
                 if text:
                     _lines.append((r["conv"], r["node"], r["name"]))
                     KINDS[r["conv"], r["node"]] = mood_of(r) or ("laugh" if LAUGH.search(text) else None)
+                    for kind in (mood_of(r), "laugh" if LAUGH.search(text) else None):
+                        if kind:
+                            NEEDS.add((r["conv"].split("/")[1], kind, r["name"]))
     return _lines
 
 
@@ -76,19 +80,46 @@ def count():
 
 
 def speed(stamps):
-    """Seconds a line lately, since the last pause; None unless lines are being made right now."""
+    """Seconds a line lately, since the last long pause; None unless lines are being made right now."""
     now, run = time.time(), []
     for s in sorted(stamps, reverse=True):
-        if now - s > 900 or (run[-1] if run else now) - s > 120:
+        # The careful lines are saved 48 at a time, minutes apart, so shorter gaps than this are no pause.
+        if now - s > 2400 or (run[-1] if run else now) - s > 540:
             break
         run.append(s)
-    return (now - run[-1]) / len(run) if len(run) >= 48 else None
+    # The oldest batch only marks the start: how long it took itself is not known.
+    later = [s for s in run if s > run[-1] + 15]
+    return (run[0] - run[-1]) / len(later) if len(later) >= 40 else None
 
 
 def clock(seconds):
     at = time.localtime(time.time() + seconds)
     day = "" if at.tm_yday == time.localtime().tm_yday else time.strftime(" on %d %B", at)
     return time.strftime("%H:%M", at) + day
+
+
+def recorded(kind, name):
+    """Is there a recording to copy this mood or laugh from?"""
+    if kind != "laugh":
+        return (ROOT / f"voices/cast/moods/{name}/{kind}.wav").exists()
+    return (any((ROOT / "voices/cast/laughs" / name).glob("*.wav"))
+            or (ROOT / "voices/test/laugh" / name / "ref_0.wav").exists())
+
+
+def recordings(act, cast):
+    """Bars for the mood and laugh recordings of an act, or nothing once they are all there."""
+    script()
+    rows = []
+    for kind, label in (("angry", "Angry"), ("sad", "Sad"), ("whisper", "Whispering"), ("laugh", "Laughing")):
+        names = [n for a, k, n in NEEDS if (a, k) == (act, kind) and n in cast]
+        if names:
+            rows.append((label, sum(recorded(kind, n) for n in names), len(names)))
+    done, total = sum(d for _, d, _ in rows), sum(t for *_, t in rows)
+    if not 0 < done < total:
+        return []
+    return [f"<h2>Mood recordings for act {act[3:]}</h2><p>One for each character and mood. "
+            "The act's last lines are made from these.</p>",
+            bar("All recordings", done, total), *(bar(*r) for r in rows)]
 
 
 def finish_times(act, stamps, made, cast):
@@ -112,11 +143,10 @@ def finish_times(act, stamps, made, cast):
 
 def time_left(stamps, todo):
     """An estimate, only while lines are really being made."""
-    now = time.time()
-    recent = [s for s in stamps if now - s < 900]
-    if len(recent) < 20 or now - max(recent) > 180:
+    pace = speed(stamps)
+    if not pace:
         return ""
-    hours = todo * (now - min(recent)) / len(recent) / 3600
+    hours = todo * pace / 3600
     return f"about {hours:.0f} hours left at the current speed" if hours >= 1.5 else f"about {hours * 60:.0f} minutes left"
 
 
@@ -173,6 +203,9 @@ def write(status):
         body.append(bar(f"Act {a[3:]}" if a.startswith("act") else a, *acts[a]))
         if 0 < acts[a][0] < acts[a][1]:
             body.append(f"<p class=eta>{html.escape(finish_times(a, stamps, made, set(voiced)))}</p>")
+    for a in sorted(acts):
+        if acts[a][0]:
+            body += recordings(a, set(voiced))
     body.append(f"<h2>Conversations</h2><p>{finished} of {len(scenes)} finished. These have been started:</p>")
     body += [bar(re.sub(r"^act\d/(act\d_|examinables/)?", lambda m: f"Act {m[0][3]}: ", s).replace("_", " "), *n) for s, n in started]
     body.append(f"<h2>Characters</h2><p>{len(voiced)} of {len(people)} have a voice:</p>")
