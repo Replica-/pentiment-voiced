@@ -168,8 +168,32 @@ internal static class Demo
         }
     }
 
+    /// <summary>With PENTIMENT_VOICE_CLICK=1 the walk clicks the first underlined name it meets, waits, then stops.</summary>
+    private static readonly bool Clicks = Environment.GetEnvironmentVariable("PENTIMENT_VOICE_CLICK") == "1";
+    private static bool _clicked;
+
+    private static bool ClickNames(string[] spec)
+    {
+        if (_clicked)
+        {
+            ScreenCapture.CaptureScreenshot(Path.Combine(spec[4], "clicked.png"));
+            Say("still running after the click, finished");
+            _step = Step.Done;
+            return true;
+        }
+        var links = UnityEngine.Object.FindObjectsOfType<BubbleTextLink>();
+        if (links.Length == 0) return false;
+        Say($"clicking \"{links[0].DisplayString}\" at node {_node}, one of {links.Length}");
+        _clicked = true;
+        _next = Time.realtimeSinceStartup + 6f;
+        links[0].HandleTermClicked();
+        Say("click returned");
+        return true;
+    }
+
     private static void Talk(string[] spec)
     {
+        if (Clicks && ClickNames(spec)) return;
         if (VoicePlayer.Instance.IsPlaying && !_pointing) return;
         _pointing = false;
         if (Plugin.LogNodes.Value) Say($"tick node={_node} age={Time.realtimeSinceStartup - _nodeAt:0.0}");

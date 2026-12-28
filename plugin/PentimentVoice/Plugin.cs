@@ -42,6 +42,7 @@ public class Plugin : BasePlugin
         Config.Save();
 
         AddComponent<VoicePlayer>();
+        LoaderFix.Apply();
         new Harmony("local.pentiment.voice").PatchAll(typeof(Hooks));
         // On its own, so that a change to the options screen can never silence the voices.
         try { new Harmony("local.pentiment.voice.options").PatchAll(typeof(VolumeSlider)); }
