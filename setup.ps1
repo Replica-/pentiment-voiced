@@ -79,7 +79,7 @@ Write-Host "Game:          $GamePath (will not be changed)"
 Write-Host "Setting up in: $here"
 if (-not $NoVoices) {
     Write-Host 'This downloads BepInEx, Python, PyTorch and the Qwen3-TTS voice model (roughly 8 GB in all),'
-    Write-Host 'then voices the scenes in scenes.txt on your graphics card. Close other programs that use it.'
+    Write-Host 'then makes the voice lines on your graphics card, which can take several hours.'
 }
 if (-not $Yes -and (Read-Host 'Start? (y/n)') -notmatch '^\s*y') { exit 0 }
 
@@ -143,9 +143,8 @@ foreach ($f in Get-ChildItem cast -Recurse -File) {
     }
 }
 
-$scenes = Get-Content scenes.txt | Where-Object { $_ -and -not $_.StartsWith('#') }
-foreach ($s in $scenes) {
-    Show-Step "Voicing $s"
-    Invoke-Tool "Voicing $s" $python -u tools\generate.py $s
-}
+Show-Step 'Making the voices'
+Write-Host 'You can stop at any time with Ctrl+C and run setup again later; finished lines are kept.'
+Write-Host 'progress.cmd shows more detail in your browser.'
+Invoke-Tool 'Making the voices' $python -u tools\install_voices.py
 Write-Host "`nDone. Start Steam, then play.cmd. The first start takes a few minutes." -ForegroundColor Green

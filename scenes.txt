@@ -1,3 +1,2 @@
-# Conversations that setup.ps1 voices, in order.
-conversations/act1/act1_intro_memorypalace
-conversations/act1/act1_ferenc
+# What setup.cmd voices: a whole act (act1), or single conversations.
+act1

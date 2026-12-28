@@ -8,16 +8,19 @@ import json
 import os
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import soundfile as sf
 import torch
 
 import generate as g
-from emotion import load
+from generate import load
 from progress import ROOT, spoken, update
 
-BATCH = int(os.environ.get("VOICE_BATCH", 24))
+# More lines at once is much faster, as far as the card's memory allows.
+BIG = torch.cuda.is_available() and torch.cuda.get_device_properties(0).total_memory > 9.5e9
+BATCH = int(os.environ.get("VOICE_BATCH", 24 if BIG else 12))
 WINDOW = BATCH * 8
 
 
@@ -78,6 +81,8 @@ def main():
             prompts[name] = model.create_voice_clone_prompt(
                 ref_audio=f"{ref}.wav", ref_text=Path(f"{ref}.txt").read_text(encoding="utf-8").strip())[0]
         longest = max(len(t) for *_, t in items)
+        # The same lines together always get the same reading, on the same kind of card.
+        torch.manual_seed(zlib.crc32("|".join(f"{k}/{n}" for k, n, *_ in items).encode()) + len(again))
         wavs, sr = g.speak(model, [t for *_, t in items], [prompts[n] for _, _, n, _ in items],
                            int((longest / 7 + 4) * g.FRAMES_PER_SEC))
         for item, wav in zip(items, wavs):

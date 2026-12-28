@@ -3,8 +3,8 @@
 Adds generated voice lines to Pentiment (Steam, Windows) without changing the
 game's own files.
 
-**Status: work in progress.** Two act 1 conversations have been voiced so far:
-the dream that opens a new game, and Prior Ferenc's. Everyone else is silent.
+**Status: work in progress.** Act 1 is being voiced now, with a voice for every
+character in it except baby Ursula. Acts 2 and 3 are still silent.
 
 **No game files, dialogue or finished lines are included.** You need your own
 copy of the game. The setup reads the dialogue from it and makes the voices on
@@ -34,15 +34,32 @@ The graphics card is only needed to make the voices, not to play with them.
 2. Run `setup.cmd`, check what it found, and answer `y`.
 3. Start Steam, then run `play.cmd`. The first start takes a few minutes.
 
-If the setup is interrupted, run it again and it carries on where it stopped. If
+Making act 1 takes a few hours on an RTX 3080. The setup shows a bar for each act,
+with the time it should be ready:
+
+```
+Act 1  [##################............]  60.4%  6,259 of 10,364 lines  ready about 15:14
+Act 2  not in this version yet
+```
+
+You can play before it finishes; lines that aren't made yet are simply silent. If
+the setup is interrupted, run it again and it carries on where it stopped. If
 it can't find the game, tell it where to look:
 
 ```powershell
 .\setup.cmd -GamePath "X:\path\to\Pentiment"
 ```
 
-`scenes.txt` lists the conversations that get voiced. A conversation only works
-if everyone in it has a voice in `cast/`.
+`scenes.txt` lists what gets voiced: a whole act (`act1`) or single conversations.
+Characters without a voice in `cast/` stay silent.
+
+### Will everyone get the same voices?
+
+Yes. Each character's voice comes from a short recording in `cast/`, which is part
+of the release, and every line copies that recording. Nothing is picked at random,
+so Clara is always the same Clara. Small things such as the rhythm or stress of a
+line can differ from one computer to the next, or if a run was interrupted. Keep a
+copy of `voices/lines/` to keep the exact same clips.
 
 To remove it, delete `game\Pentiment_Data` **first** (it is a link to the Steam
 files), then the rest of the folder.
@@ -78,7 +95,8 @@ conversation:
 .venv\Scripts\python tools\verify.py conversations/act1/act1_ferenc
 ```
 
-New voices land in `voices/cast/`; copy the good ones to `cast/` to share them.
+New voices land in `voices/cast/`. The release builder copies them to `cast/`, so
+remove any you don't want to share first.
 `bash tools/make_release.sh <version>` builds the release zip in `dist/`.
 
 The `.sh` scripts need Git Bash. Some tools also need FFmpeg 8 or newer,
@@ -119,7 +137,11 @@ contains a junction into the Steam install.
 - `setup.cmd`, `setup.ps1`: set everything up and make the voices
 - `play.cmd`: starts the voiced game
 - `cast/`: the characters' voices, laughs and moods
-- `scenes.txt`: conversations the setup voices
+- `scenes.txt`: what the setup voices
+- `tools/install_voices.py`: makes those lines, with a live bar for each act
+- `tools/voice_plain.py`, `tools/voice_all.py`: fast ordinary lines, then the ones that need care
+- `tools/verify_all.py`: checks every clip of an act against the script
+- `tools/recast.py`, `tools/mood.py`: redo a voice that came out wrong, and give a voice its moods
 - `progress.cmd`, `tools/progress.py`: how much of the whole game has a voice, as a page that updates itself
 - `tools/extract.py`: reads dialogue, speakers and emotions from the install into `data/`
 - `tools/cast.py`, `tools/laughs.py`: make a character's reference voice and real laughs

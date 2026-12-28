@@ -104,6 +104,24 @@ def room():
     return (max(free, total - 3.2e9) if os.environ.get("VOICE_SHARE") == "1" else free), total
 
 
+def load(name, need):
+    """Load a voice model. VOICE_CPU=1 uses the processor: slower, but leaves the graphics card alone."""
+    from qwen_tts import Qwen3TTSModel
+    cpu = os.environ.get("VOICE_CPU") == "1"
+    if cpu:
+        torch.set_num_threads(8)
+    else:
+        free, total = room()
+        if free < need * 1e9:
+            raise SystemExit(f"GPU busy: only {free / 1e9:.1f} GB free")
+        torch.cuda.set_per_process_memory_fraction((free - 0.6e9) / total)
+    model = Qwen3TTSModel.from_pretrained(str(ROOT / "models" / name), device_map="cpu" if cpu else "cuda:0",
+                                          dtype=torch.bfloat16, attn_implementation="sdpa")
+    if cpu:
+        model.model.to(torch.float32)  # converting while loading crashes on Windows
+    return model
+
+
 MODEL = None  # kept between conversations: loading takes minutes on a busy disk
 
 
